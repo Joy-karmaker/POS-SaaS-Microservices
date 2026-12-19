@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useCallback } from 'react'
 import {
   getRestockOrders,
   createRestockOrder,
@@ -9,7 +9,80 @@ import {
 import { initiatePayment, verifyPayment } from '../api/paymentApi'
 import { getProductSearchIndex } from '../api/catalogApi'
 import { TenantNav } from '../components/TenantNav'
+import '../styles/restock.css'
 
+/* ── Inline toast instead of alert() ─────────────────────────────── */
+function Toast({ message, type = 'success', onClose }) {
+  useEffect(() => {
+    const t = setTimeout(onClose, 4500)
+    return () => clearTimeout(t)
+  }, [onClose])
+
+  return (
+    <div className={`restock-toast ${type}`}>
+      <span>{message}</span>
+      <button className="restock-toast-close" onClick={onClose}>×</button>
+    </div>
+  )
+}
+
+/* ── Confirm dialog instead of confirm() ─────────────────────────── */
+function ConfirmDialog({ title, message, icon, iconType = 'warning', confirmLabel, confirmColor, onConfirm, onCancel }) {
+  return (
+    <div className="restock-modal-backdrop" onClick={onCancel}>
+      <div className="restock-modal-content confirm-dialog-content" onClick={(e) => e.stopPropagation()}>
+        <div className={`confirm-dialog-icon ${iconType}`}>{icon}</div>
+        <div>
+          <h3 style={{ fontSize: '1.2rem', fontWeight: 700, margin: '0 0 0.4rem' }}>{title}</h3>
+          <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', margin: 0 }}>{message}</p>
+        </div>
+        <div className="restock-modal-footer" style={{ justifyContent: 'center' }}>
+          <button className="btn-modal-cancel" onClick={onCancel}>Cancel</button>
+          <button className="btn-modal-submit" style={{ background: confirmColor || '#16a34a' }} onClick={onConfirm}>{confirmLabel}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ── Status badge ─────────────────────────────────────────────────── */
+function StatusBadge({ status }) {
+  const map = {
+    RECEIVED:   { cls: 'received',   label: 'Received' },
+    DISPATCHED: { cls: 'dispatched', label: 'In-Transit' },
+    REQUESTED:  { cls: 'requested',  label: 'Requested' },
+    CANCELLED:  { cls: 'cancelled',  label: 'Cancelled' },
+  }
+  const info = map[status] || { cls: '', label: status }
+  return (
+    <span className={`badge-status ${info.cls}`}>
+      <span className="badge-dot" />
+      {info.label}
+    </span>
+  )
+}
+
+/* ── Payment badge ────────────────────────────────────────────────── */
+function PaymentBadge({ status, gateway }) {
+  if (status === 'PAID') {
+    return (
+      <span className="badge-pay paid">
+        <span className="badge-dot" style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e' }} />
+        PAID {gateway ? `(${gateway})` : ''}
+      </span>
+    )
+  }
+  return (
+    <span className="badge-pay unpaid">
+      <span className="badge-dot" style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b' }} />
+      UNPAID
+    </span>
+  )
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   MAIN PAGE
+   ══════════════════════════════════════════════════════════════════ */
 export function TenantRestockPage() {
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
@@ -18,6 +91,14 @@ export function TenantRestockPage() {
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedOrder, setSelectedOrder] = useState(null)
   const [showCreateModal, setShowCreateModal] = useState(false)
+
+  // Toast state
+  const [toast, setToast] = useState(null)
+  const showToast = useCallback((message, type = 'success') => setToast({ message, type }), [])
+  const clearToast = useCallback(() => setToast(null), [])
+
+  // Confirm dialog state
+  const [confirmDialog, setConfirmDialog] = useState(null)
 
   // Restock Supplier Payment States
   const [payingOrder, setPayingOrder] = useState(null)
@@ -33,7 +114,7 @@ export function TenantRestockPage() {
   const [submitting, setSubmitting] = useState(false)
   const [actionLoadingId, setActionLoadingId] = useState(null)
 
-  const fetchOrders = async () => {
+  const fetchOrders = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
@@ -47,28 +128,29 @@ export function TenantRestockPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [statusFilter])
 
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
     try {
       const res = await getProductSearchIndex()
       setCatalogProducts(Array.isArray(res) ? res : [])
-      if (res && res.length > 0 && !selectedProductId) {
-        setSelectedProductId(res[0].id)
+      if (res && res.length > 0) {
+        setSelectedProductId((prev) => prev || res[0].id)
       }
     } catch (err) {
       console.error('Failed to load catalog products', err)
     }
-  }
+  }, [])
 
   useEffect(() => {
     fetchOrders()
-  }, [statusFilter])
+  }, [fetchOrders])
 
   useEffect(() => {
     fetchProducts()
-  }, [])
+  }, [fetchProducts])
 
+  /* ── Computed ────────────────────────────────────────────── */
   const filteredOrders = useMemo(() => {
     if (!searchTerm.trim()) return orders
     const term = searchTerm.toLowerCase().trim()
@@ -88,14 +170,14 @@ export function TenantRestockPage() {
     const totalUnitsReplenished = orders
       .filter((o) => o.status === 'RECEIVED')
       .reduce((sum, o) => sum + Number(o.total_items || 0), 0)
-
     return { totalCount, requestedCount, dispatchedCount, receivedCount, totalUnitsReplenished }
   }, [orders])
 
+  /* ── Handlers (replace alert/confirm with toast & dialog) ── */
   const handleCreateOrder = async (e) => {
     e.preventDefault()
     if (!selectedProductId || quantity <= 0) {
-      alert('Please select a product and enter a valid quantity')
+      showToast('Please select a product and enter a valid quantity', 'error')
       return
     }
 
@@ -111,14 +193,14 @@ export function TenantRestockPage() {
           },
         ],
       })
-      alert('Restock order submitted to warehouse successfully!')
+      showToast('Restock order submitted to warehouse successfully!')
       setShowCreateModal(false)
       setNotes('')
       setQuantity(50)
       await fetchOrders()
     } catch (err) {
       console.error(err)
-      alert(err.response?.data?.message || 'Failed to submit restock order')
+      showToast(err.response?.data?.message || 'Failed to submit restock order', 'error')
     } finally {
       setSubmitting(false)
     }
@@ -128,47 +210,69 @@ export function TenantRestockPage() {
     setActionLoadingId(orderId)
     try {
       await dispatchRestockOrder(orderId)
-      alert(`Order #${orderId} marked as DISPATCHED (In-Transit from warehouse).`)
+      showToast(`Order #${orderId} marked as DISPATCHED (In-Transit from warehouse).`)
       await fetchOrders()
     } catch (err) {
       console.error(err)
-      alert(err.response?.data?.message || 'Failed to dispatch order')
+      showToast(err.response?.data?.message || 'Failed to dispatch order', 'error')
     } finally {
       setActionLoadingId(null)
     }
   }
 
-  const handleReceive = async (orderId) => {
-    if (!confirm('Confirm receipt of shipment? This will instantly increase shelf inventory!')) return
-    setActionLoadingId(orderId)
-    try {
-      const res = await receiveRestockOrder(orderId)
-      alert(`Order #${orderId} marked as RECEIVED! Store stock has been replenished.`)
-      if (selectedOrder?.id === orderId) {
-        setSelectedOrder(res)
-      }
-      await fetchOrders()
-    } catch (err) {
-      console.error(err)
-      alert(err.response?.data?.message || 'Failed to receive order')
-    } finally {
-      setActionLoadingId(null)
-    }
+  const handleReceive = (orderId) => {
+    setConfirmDialog({
+      title: 'Confirm Shipment Receipt',
+      message: 'This will instantly increase shelf inventory for all items in this order.',
+      icon: '📥',
+      iconType: 'success',
+      confirmLabel: 'Confirm Receipt',
+      confirmColor: '#16a34a',
+      onConfirm: async () => {
+        setConfirmDialog(null)
+        setActionLoadingId(orderId)
+        try {
+          const res = await receiveRestockOrder(orderId)
+          showToast(`Order #${orderId} marked as RECEIVED! Store stock has been replenished.`)
+          if (selectedOrder?.id === orderId) {
+            setSelectedOrder(res)
+          }
+          await fetchOrders()
+        } catch (err) {
+          console.error(err)
+          showToast(err.response?.data?.message || 'Failed to receive order', 'error')
+        } finally {
+          setActionLoadingId(null)
+        }
+      },
+      onCancel: () => setConfirmDialog(null),
+    })
   }
 
-  const handleCancel = async (orderId) => {
-    if (!confirm(`Are you sure you want to cancel Purchase Order #${orderId}?`)) return
-    setActionLoadingId(orderId)
-    try {
-      await cancelRestockOrder(orderId)
-      alert(`Order #${orderId} has been cancelled.`)
-      await fetchOrders()
-    } catch (err) {
-      console.error(err)
-      alert(err.response?.data?.message || 'Failed to cancel order')
-    } finally {
-      setActionLoadingId(null)
-    }
+  const handleCancel = (orderId) => {
+    setConfirmDialog({
+      title: 'Cancel Purchase Order?',
+      message: `Are you sure you want to cancel Purchase Order #${orderId}? This cannot be undone.`,
+      icon: '⚠️',
+      iconType: 'danger',
+      confirmLabel: 'Yes, Cancel Order',
+      confirmColor: '#ef4444',
+      onConfirm: async () => {
+        setConfirmDialog(null)
+        setActionLoadingId(orderId)
+        try {
+          await cancelRestockOrder(orderId)
+          showToast(`Order #${orderId} has been cancelled.`, 'info')
+          await fetchOrders()
+        } catch (err) {
+          console.error(err)
+          showToast(err.response?.data?.message || 'Failed to cancel order', 'error')
+        } finally {
+          setActionLoadingId(null)
+        }
+      },
+      onCancel: () => setConfirmDialog(null),
+    })
   }
 
   const handleConfirmWarehousePayment = async () => {
@@ -201,417 +305,199 @@ export function TenantRestockPage() {
         })
       }
 
-      alert(`Restock Order ${payingOrder.order_number} successfully paid via ${payGateway}!\nReceipt: ${finalPayment.receipt_number || `REC-${finalPayment.id}`}`)
+      showToast(`Restock Order ${payingOrder.order_number} paid via ${payGateway}! Receipt: ${finalPayment.receipt_number || `REC-${finalPayment.id}`}`)
       setPayingOrder(null)
       await fetchOrders()
     } catch (err) {
       console.error(err)
-      alert(err.response?.data?.message || 'Failed to process warehouse payment')
+      showToast(err.response?.data?.message || 'Failed to process warehouse payment', 'error')
     } finally {
       setIsProcessingPayment(false)
     }
   }
 
-  const getPaymentBadge = (status, gateway) => {
-    if (status === 'PAID') {
-      return (
-        <span
-          style={{
-            padding: '0.25rem 0.65rem',
-            borderRadius: '9999px',
-            fontSize: '0.78rem',
-            fontWeight: 600,
-            background: '#dcfce7',
-            color: '#15803d',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-          }}
-        >
-          <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e' }}></span>
-          PAID {gateway ? `(${gateway})` : ''}
-        </span>
-      )
-    }
-    return (
-      <span
-        style={{
-          padding: '0.25rem 0.65rem',
-          borderRadius: '9999px',
-          fontSize: '0.78rem',
-          fontWeight: 600,
-          background: '#fef3c7',
-          color: '#b45309',
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: '0.35rem',
-        }}
-      >
-        <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b' }}></span>
-        UNPAID
-      </span>
-    )
-  }
+  const STATUS_TABS = ['ALL', 'REQUESTED', 'DISPATCHED', 'RECEIVED', 'CANCELLED']
+  const STATUS_LABELS = { ALL: 'All Orders', REQUESTED: 'Requested', DISPATCHED: 'In-Transit', RECEIVED: 'Received', CANCELLED: 'Cancelled' }
 
-  const getStatusBadge = (status) => {
-    switch (status) {
-      case 'RECEIVED':
-        return (
-          <span
-            style={{
-              padding: '0.25rem 0.65rem',
-              borderRadius: '9999px',
-              fontSize: '0.78rem',
-              fontWeight: 600,
-              background: '#dcfce7',
-              color: '#15803d',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-            }}
-          >
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e' }}></span>
-            RECEIVED
-          </span>
-        )
-      case 'DISPATCHED':
-        return (
-          <span
-            style={{
-              padding: '0.25rem 0.65rem',
-              borderRadius: '9999px',
-              fontSize: '0.78rem',
-              fontWeight: 600,
-              background: '#e0f2fe',
-              color: '#0369a1',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-            }}
-          >
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#0284c7' }}></span>
-            IN-TRANSIT
-          </span>
-        )
-      case 'REQUESTED':
-        return (
-          <span
-            style={{
-              padding: '0.25rem 0.65rem',
-              borderRadius: '9999px',
-              fontSize: '0.78rem',
-              fontWeight: 600,
-              background: '#fef3c7',
-              color: '#b45309',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-            }}
-          >
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b' }}></span>
-            REQUESTED
-          </span>
-        )
-      case 'CANCELLED':
-        return (
-          <span
-            style={{
-              padding: '0.25rem 0.65rem',
-              borderRadius: '9999px',
-              fontSize: '0.78rem',
-              fontWeight: 600,
-              background: '#f1f5f9',
-              color: '#64748b',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-            }}
-          >
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#94a3b8' }}></span>
-            CANCELLED
-          </span>
-        )
-      default:
-        return <span>{status}</span>
-    }
-  }
-
+  /* ══════════════════════════════════════════════════════════════
+     RENDER
+     ══════════════════════════════════════════════════════════════ */
   return (
-    <div className="page-container" style={{ maxWidth: 1400, margin: '0 auto', padding: '1rem' }}>
-      <header className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-        <div>
-          <h2 style={{ margin: 0 }}>Warehouse Restock & Purchase Orders (B2B)</h2>
-          <p className="muted" style={{ margin: '0.25rem 0 0' }}>
-            Replenish store inventory directly from the central distribution hub before stock-outs happen.
-          </p>
+    <div className="restock-shell">
+      {/* ─── HEADER CARD ─────────────────────────────────────── */}
+      <div className="restock-header-card">
+        <div className="restock-header-top">
+          <div className="restock-title-group">
+            <h2>📦 Warehouse Restock &amp; Purchase Orders</h2>
+            <p>Replenish store inventory directly from distribution centers before stock-outs happen.</p>
+          </div>
+          <div className="restock-actions-toolbar">
+            <button className="btn-refresh" onClick={fetchOrders} disabled={loading}>
+              {loading ? '⟳ Refreshing…' : '↻ Refresh'}
+            </button>
+            <button className="btn-new-order" onClick={() => setShowCreateModal(true)}>
+              + New Restock Order
+            </button>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button
-            onClick={fetchOrders}
-            disabled={loading}
-            className="btn-secondary"
-            style={{ padding: '0.45rem 0.85rem', fontSize: '0.85rem' }}
-          >
-            {loading ? 'Refreshing…' : '↻ Refresh'}
-          </button>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="btn-primary"
-            style={{ padding: '0.45rem 0.85rem', fontSize: '0.85rem', background: '#16a34a', border: 'none' }}
-          >
-            + New Restock Order
-          </button>
-        </div>
-      </header>
+        <TenantNav />
+      </div>
 
-      <TenantNav />
+      {/* ─── TOAST NOTIFICATIONS ─────────────────────────────── */}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={clearToast} />}
 
-      {/* KPI Cards */}
-      <section
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: '1rem',
-          margin: '1.25rem 0',
-        }}
-      >
-        <div style={{ background: '#ffffff', borderRadius: 12, padding: '1.1rem', boxShadow: '0 1px 3px rgba(0,0,0,0.06)', border: '1px solid #e2e8f0' }}>
-          <div className="muted" style={{ fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Replenished Units</div>
-          <strong style={{ fontSize: '1.6rem', color: '#16a34a', display: 'block', marginTop: '0.25rem' }}>
-            {kpis.totalUnitsReplenished.toLocaleString()}
-          </strong>
+      {/* ─── KPI METRICS ─────────────────────────────────────── */}
+      <div className="restock-kpi-grid">
+        <div className="restock-kpi-card green">
+          <div className="restock-kpi-icon">📊</div>
+          <div className="restock-kpi-content">
+            <span className="restock-kpi-label">Replenished Units</span>
+            <span className="restock-kpi-value">{kpis.totalUnitsReplenished.toLocaleString()}</span>
+          </div>
         </div>
 
-        <div style={{ background: '#ffffff', borderRadius: 12, padding: '1.1rem', boxShadow: '0 1px 3px rgba(0,0,0,0.06)', border: '1px solid #e2e8f0' }}>
-          <div className="muted" style={{ fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Pending Warehouse</div>
-          <strong style={{ fontSize: '1.6rem', color: '#d97706', display: 'block', marginTop: '0.25rem' }}>
-            {kpis.requestedCount}
-          </strong>
+        <div className="restock-kpi-card amber">
+          <div className="restock-kpi-icon">⏳</div>
+          <div className="restock-kpi-content">
+            <span className="restock-kpi-label">Pending Warehouse</span>
+            <span className="restock-kpi-value">{kpis.requestedCount}</span>
+          </div>
         </div>
 
-        <div style={{ background: '#ffffff', borderRadius: 12, padding: '1.1rem', boxShadow: '0 1px 3px rgba(0,0,0,0.06)', border: '1px solid #e2e8f0' }}>
-          <div className="muted" style={{ fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>In-Transit / Shipped</div>
-          <strong style={{ fontSize: '1.6rem', color: '#0284c7', display: 'block', marginTop: '0.25rem' }}>
-            {kpis.dispatchedCount}
-          </strong>
+        <div className="restock-kpi-card blue">
+          <div className="restock-kpi-icon">🚚</div>
+          <div className="restock-kpi-content">
+            <span className="restock-kpi-label">In-Transit / Shipped</span>
+            <span className="restock-kpi-value">{kpis.dispatchedCount}</span>
+          </div>
         </div>
 
-        <div style={{ background: '#ffffff', borderRadius: 12, padding: '1.1rem', boxShadow: '0 1px 3px rgba(0,0,0,0.06)', border: '1px solid #e2e8f0' }}>
-          <div className="muted" style={{ fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Received Orders</div>
-          <strong style={{ fontSize: '1.6rem', color: '#0f172a', display: 'block', marginTop: '0.25rem' }}>
-            {kpis.receivedCount}
-          </strong>
+        <div className="restock-kpi-card purple">
+          <div className="restock-kpi-icon">✅</div>
+          <div className="restock-kpi-content">
+            <span className="restock-kpi-label">Received Orders</span>
+            <span className="restock-kpi-value">{kpis.receivedCount}</span>
+          </div>
         </div>
-      </section>
+      </div>
 
-      {/* Filter Toolbar */}
-      <div
-        className="card"
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0.85rem 1.25rem',
-          marginBottom: '1rem',
-          background: '#ffffff',
-          borderRadius: 12,
-          border: '1px solid #e2e8f0',
-        }}
-      >
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <span className="muted" style={{ fontSize: '0.85rem', fontWeight: 500 }}>Status:</span>
-          {['ALL', 'REQUESTED', 'DISPATCHED', 'RECEIVED', 'CANCELLED'].map((st) => (
+      {/* ─── FILTER / SEARCH TOOLBAR ─────────────────────────── */}
+      <div className="restock-filter-bar">
+        <div className="restock-filter-tabs">
+          {STATUS_TABS.map((st) => (
             <button
               key={st}
+              className={`filter-tab-btn ${statusFilter === st ? 'active' : ''}`}
               onClick={() => setStatusFilter(st)}
-              style={{
-                background: statusFilter === st ? 'var(--primary, #0f172a)' : '#f1f5f9',
-                color: statusFilter === st ? '#ffffff' : '#334155',
-                border: 'none',
-                borderRadius: 8,
-                padding: '0.35rem 0.75rem',
-                fontSize: '0.8rem',
-                cursor: 'pointer',
-                fontWeight: statusFilter === st ? 600 : 400,
-                transition: 'all 0.15s ease',
-              }}
             >
-              {st === 'ALL' ? 'All Orders' : st}
+              {STATUS_LABELS[st]}
             </button>
           ))}
         </div>
 
-        <div style={{ minWidth: 280 }}>
+        <div className="restock-search-box">
+          <span style={{ color: 'var(--text-muted)', fontSize: '0.95rem' }}>🔍</span>
           <input
             type="text"
             placeholder="Search by PO #, Product, Warehouse..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '0.45rem 0.8rem',
-              borderRadius: 8,
-              border: '1px solid #cbd5e1',
-              fontSize: '0.85rem',
-            }}
           />
         </div>
       </div>
 
-      {/* Restock Orders Table */}
-      <section className="card" style={{ padding: '1.25rem', background: '#ffffff', borderRadius: 12, border: '1px solid #e2e8f0' }}>
+      {/* ─── ORDERS TABLE ────────────────────────────────────── */}
+      <div className="restock-table-card">
         {loading ? (
-          <p className="muted" style={{ padding: '2rem 0', textAlign: 'center' }}>Loading restock purchase orders...</p>
+          <p style={{ padding: '2.5rem 0', textAlign: 'center', color: 'var(--text-muted)' }}>Loading restock purchase orders...</p>
         ) : error ? (
-          <div style={{ padding: '1rem', background: '#fee2e2', color: '#b91c1c', borderRadius: 8 }}>
-            {error}
-          </div>
+          <div className="restock-toast error" style={{ animation: 'none' }}>{error}</div>
         ) : filteredOrders.length === 0 ? (
           <div style={{ padding: '3rem 1rem', textAlign: 'center' }}>
-            <p className="muted" style={{ fontSize: '1rem', margin: '0 0 1rem' }}>No restock orders found.</p>
-            <button
-              onClick={() => setShowCreateModal(true)}
-              className="btn-primary"
-              style={{ padding: '0.5rem 1rem', background: '#16a34a' }}
-            >
+            <p style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>📭</p>
+            <p style={{ fontSize: '1rem', color: 'var(--text-muted)', margin: '0 0 1.25rem' }}>No restock orders found.</p>
+            <button className="btn-new-order" onClick={() => setShowCreateModal(true)}>
               + Place Restock Order
             </button>
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
+          <div className="restock-table-wrap">
+            <table className="restock-table">
               <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '2px solid #e2e8f0', color: '#64748b', fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  <th style={{ padding: '0.75rem 0.5rem' }}>PO Number</th>
-                  <th style={{ padding: '0.75rem 0.5rem' }}>Warehouse</th>
-                  <th style={{ padding: '0.75rem 0.5rem' }}>Status</th>
-                  <th style={{ padding: '0.75rem 0.5rem' }}>Products Requested</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>Total Units</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right' }}>Total Cost</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>Payment</th>
-                  <th style={{ padding: '0.75rem 0.5rem' }}>Date Requested</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>Actions</th>
+                <tr>
+                  <th>PO Number</th>
+                  <th>Warehouse</th>
+                  <th>Status</th>
+                  <th>Products Requested</th>
+                  <th style={{ textAlign: 'center' }}>Total Units</th>
+                  <th style={{ textAlign: 'right' }}>Total Cost</th>
+                  <th style={{ textAlign: 'center' }}>Payment</th>
+                  <th>Date Requested</th>
+                  <th style={{ textAlign: 'center' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredOrders.map((o) => (
-                  <tr key={o.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                    <td style={{ padding: '0.75rem 0.5rem', fontWeight: 600 }}>
-                      {o.order_number}
-                    </td>
-                    <td style={{ padding: '0.75rem 0.5rem', color: '#475569' }}>
-                      {o.warehouse_name}
-                    </td>
-                    <td style={{ padding: '0.75rem 0.5rem' }}>
-                      {getStatusBadge(o.status)}
-                    </td>
-                    <td style={{ padding: '0.75rem 0.5rem' }}>
-                      <span className="muted" style={{ fontSize: '0.85rem', display: 'block', maxWidth: 240, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <tr key={o.id}>
+                    <td><span className="po-number">{o.order_number}</span></td>
+                    <td><span className="warehouse-name">🏭 {o.warehouse_name}</span></td>
+                    <td><StatusBadge status={o.status} /></td>
+                    <td>
+                      <span className="items-cell">
                         {o.items?.map((i) => `${i.product_name} (${i.quantity})`).join(', ') || '—'}
                       </span>
                     </td>
-                    <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center', fontWeight: 700 }}>
-                      {o.total_items}
+                    <td style={{ textAlign: 'center', fontWeight: 700 }}>{o.total_items}</td>
+                    <td className="cost-cell">${Number(o.total_cost || 0).toFixed(2)}</td>
+                    <td style={{ textAlign: 'center' }}>
+                      <PaymentBadge status={o.payment_status} gateway={o.payment_gateway} />
                     </td>
-                    <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', fontWeight: 600, color: '#0f172a', fontFamily: 'JetBrains Mono, monospace' }}>
-                      ${Number(o.total_cost || 0).toFixed(2)}
-                    </td>
-                    <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
-                      {getPaymentBadge(o.payment_status, o.payment_gateway)}
-                    </td>
-                    <td style={{ padding: '0.75rem 0.5rem', color: '#64748b', fontSize: '0.85rem' }}>
+                    <td style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
                       {new Date(o.created_at).toLocaleDateString()}
                     </td>
-                    <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
-                      <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', justifyContent: 'center' }}>
+                    <td>
+                      <div className="restock-actions-cell">
                         {o.payment_status !== 'PAID' && o.status !== 'CANCELLED' && (
                           <button
+                            className="btn-action-pay"
                             onClick={() => setPayingOrder(o)}
-                            style={{
-                              background: '#16a34a',
-                              color: '#ffffff',
-                              border: 'none',
-                              borderRadius: 6,
-                              padding: '0.35rem 0.65rem',
-                              fontSize: '0.8rem',
-                              cursor: 'pointer',
-                              fontWeight: 600,
-                            }}
                             title="Pay warehouse supplier invoice via Stripe or SSLCOMMERZ"
                           >
-                            💳 Pay Warehouse
+                            💳 Pay
                           </button>
                         )}
                         {o.status === 'REQUESTED' && (
                           <>
                             <button
+                              className="btn-action-dispatch"
                               onClick={() => handleDispatch(o.id)}
                               disabled={actionLoadingId === o.id}
-                              style={{
-                                background: '#0284c7',
-                                color: '#ffffff',
-                                border: 'none',
-                                borderRadius: 6,
-                                padding: '0.35rem 0.65rem',
-                                fontSize: '0.8rem',
-                                cursor: 'pointer',
-                                fontWeight: 600,
-                              }}
                               title="Simulate warehouse dispatching shipment"
                             >
                               🚚 Dispatch
                             </button>
                             <button
+                              className="btn-action-cancel"
                               onClick={() => handleCancel(o.id)}
                               disabled={actionLoadingId === o.id}
-                              style={{
-                                background: '#fee2e2',
-                                color: '#b91c1c',
-                                border: '1px solid #fca5a5',
-                                borderRadius: 6,
-                                padding: '0.35rem 0.55rem',
-                                fontSize: '0.8rem',
-                                cursor: 'pointer',
-                              }}
                             >
                               Cancel
                             </button>
                           </>
                         )}
-
                         {o.status === 'DISPATCHED' && (
                           <button
+                            className="btn-action-receive"
                             onClick={() => handleReceive(o.id)}
                             disabled={actionLoadingId === o.id}
-                            style={{
-                              background: '#16a34a',
-                              color: '#ffffff',
-                              border: 'none',
-                              borderRadius: 6,
-                              padding: '0.35rem 0.75rem',
-                              fontSize: '0.8rem',
-                              cursor: 'pointer',
-                              fontWeight: 600,
-                            }}
                             title="Confirm arrival and replenish stock"
                           >
-                            📥 Mark as Received
+                            📥 Receive
                           </button>
                         )}
-
                         <button
+                          className="btn-action-details"
                           onClick={() => setSelectedOrder(o)}
-                          style={{
-                            background: '#f8fafc',
-                            border: '1px solid #cbd5e1',
-                            borderRadius: 6,
-                            padding: '0.35rem 0.65rem',
-                            fontSize: '0.8rem',
-                            cursor: 'pointer',
-                            fontWeight: 500,
-                          }}
                         >
                           Details
                         </button>
@@ -623,47 +509,24 @@ export function TenantRestockPage() {
             </table>
           </div>
         )}
-      </section>
+      </div>
 
-      {/* Details Modal */}
+      {/* ─── DETAILS MODAL ───────────────────────────────────── */}
       {selectedOrder && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '1rem',
-          }}
-          onClick={() => setSelectedOrder(null)}
-        >
-          <div
-            style={{
-              background: '#ffffff',
-              borderRadius: 16,
-              maxWidth: 520,
-              width: '100%',
-              padding: '1.75rem',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+        <div className="restock-modal-backdrop" onClick={() => setSelectedOrder(null)}>
+          <div className="restock-modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="restock-modal-header">
               <div>
-                <h3 style={{ margin: 0, fontSize: '1.25rem' }}>{selectedOrder.order_number}</h3>
-                <span className="muted" style={{ fontSize: '0.8rem' }}>Warehouse: {selectedOrder.warehouse_name}</span>
+                <h3>{selectedOrder.order_number}</h3>
+                <p>🏭 Warehouse: {selectedOrder.warehouse_name}</p>
               </div>
-              <div>{getStatusBadge(selectedOrder.status)}</div>
+              <StatusBadge status={selectedOrder.status} />
             </div>
 
-            <div style={{ borderTop: '1px solid #e2e8f0', borderBottom: '1px solid #e2e8f0', padding: '1rem 0', margin: '1rem 0' }}>
-              <table style={{ width: '100%', fontSize: '0.85rem', borderCollapse: 'collapse' }}>
+            <div className="restock-modal-summary-box">
+              <table style={{ width: '100%', fontSize: '0.88rem', borderCollapse: 'collapse' }}>
                 <thead>
-                  <tr style={{ textAlign: 'left', color: '#64748b' }}>
+                  <tr style={{ textAlign: 'left', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
                     <th style={{ paddingBottom: '0.5rem' }}>Product</th>
                     <th style={{ paddingBottom: '0.5rem' }}>SKU</th>
                     <th style={{ paddingBottom: '0.5rem', textAlign: 'right' }}>Quantity</th>
@@ -671,10 +534,10 @@ export function TenantRestockPage() {
                 </thead>
                 <tbody>
                   {selectedOrder.items?.map((item) => (
-                    <tr key={item.id} style={{ borderBottom: '1px solid #f8fafc' }}>
-                      <td style={{ padding: '0.5rem 0', fontWeight: 500 }}>{item.product_name}</td>
-                      <td style={{ padding: '0.5rem 0', color: '#64748b', fontFamily: 'monospace' }}>{item.sku || '—'}</td>
-                      <td style={{ padding: '0.5rem 0', textAlign: 'right', fontWeight: 700 }}>+{item.quantity} units</td>
+                    <tr key={item.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                      <td style={{ padding: '0.5rem 0', fontWeight: 600 }}>{item.product_name}</td>
+                      <td style={{ padding: '0.5rem 0', color: 'var(--text-muted)', fontFamily: 'monospace', fontSize: '0.84rem' }}>{item.sku || '—'}</td>
+                      <td style={{ padding: '0.5rem 0', textAlign: 'right', fontWeight: 700, color: '#16a34a' }}>+{item.quantity} units</td>
                     </tr>
                   ))}
                 </tbody>
@@ -682,72 +545,38 @@ export function TenantRestockPage() {
             </div>
 
             {selectedOrder.notes && (
-              <p className="muted" style={{ fontSize: '0.85rem', background: '#f8fafc', padding: '0.6rem 0.8rem', borderRadius: 8 }}>
-                <strong>Notes:</strong> {selectedOrder.notes}
-              </p>
+              <div style={{ background: 'var(--bg-main)', border: '1px solid var(--border)', borderRadius: 10, padding: '0.7rem 0.9rem', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+                <strong style={{ color: 'var(--text-main)' }}>Notes:</strong> {selectedOrder.notes}
+              </div>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.25rem' }}>
-              <span className="muted" style={{ fontSize: '0.8rem' }}>
+            <div className="restock-modal-footer" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                 {selectedOrder.received_at
                   ? `Replenished on ${new Date(selectedOrder.received_at).toLocaleString()}`
                   : `Created on ${new Date(selectedOrder.created_at).toLocaleString()}`}
               </span>
-              <button
-                onClick={() => setSelectedOrder(null)}
-                className="btn-primary"
-                style={{ padding: '0.5rem 1.25rem', fontSize: '0.85rem' }}
-              >
-                Close
-              </button>
+              <button className="btn-modal-submit" onClick={() => setSelectedOrder(null)}>Close</button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Create Order Modal */}
+      {/* ─── CREATE ORDER MODAL ──────────────────────────────── */}
       {showCreateModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '1rem',
-          }}
-          onClick={() => setShowCreateModal(false)}
-        >
-          <div
-            style={{
-              background: '#ffffff',
-              borderRadius: 16,
-              maxWidth: 480,
-              width: '100%',
-              padding: '1.75rem',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 style={{ margin: '0 0 0.5rem', fontSize: '1.25rem' }}>Create Warehouse Restock Order</h3>
-            <p className="muted" style={{ margin: '0 0 1.25rem', fontSize: '0.85rem' }}>
-              Submit a Purchase Order to central warehouse distribution to replenish low or out-of-stock products.
-            </p>
+        <div className="restock-modal-backdrop" onClick={() => setShowCreateModal(false)}>
+          <div className="restock-modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="restock-modal-header">
+              <div>
+                <h3>📋 Create Warehouse Restock Order</h3>
+                <p>Submit a Purchase Order to central warehouse to replenish low or out-of-stock products.</p>
+              </div>
+            </div>
 
             <form onSubmit={handleCreateOrder} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
-                  Target Product:
-                </label>
-                <select
-                  value={selectedProductId}
-                  onChange={(e) => setSelectedProductId(e.target.value)}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
-                  required
-                >
+              <div className="restock-form-group">
+                <label>Target Product</label>
+                <select value={selectedProductId} onChange={(e) => setSelectedProductId(e.target.value)} required>
                   {catalogProducts.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} (Current Stock: {p.stock_quantity})
@@ -756,64 +585,40 @@ export function TenantRestockPage() {
                 </select>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
-                  Restock Quantity (Units):
-                </label>
+              <div className="restock-form-group">
+                <label>Restock Quantity (Units)</label>
                 <input
                   type="number"
                   min="1"
                   value={quantity}
                   onChange={(e) => setQuantity(e.target.value)}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
                   required
                 />
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
-                  Distribution Warehouse:
-                </label>
-                <select
-                  value={warehouseName}
-                  onChange={(e) => setWarehouseName(e.target.value)}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
-                >
+              <div className="restock-form-group">
+                <label>Distribution Warehouse</label>
+                <select value={warehouseName} onChange={(e) => setWarehouseName(e.target.value)}>
                   <option value="Central Distribution Hub">Central Distribution Hub</option>
                   <option value="Regional North Warehouse">Regional North Warehouse</option>
                   <option value="Regional South Logistics">Regional South Logistics</option>
                 </select>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
-                  Order Notes:
-                </label>
+              <div className="restock-form-group">
+                <label>Order Notes</label>
                 <input
                   type="text"
                   placeholder="e.g., Urgent restock for weekend promo"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
                 />
               </div>
 
-              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="btn-secondary"
-                  style={{ padding: '0.5rem 1rem', fontSize: '0.85rem' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="btn-primary"
-                  style={{ padding: '0.5rem 1.25rem', fontSize: '0.85rem', background: '#16a34a' }}
-                >
-                  {submitting ? 'Submitting...' : 'Submit to Warehouse'}
+              <div className="restock-modal-footer">
+                <button type="button" className="btn-modal-cancel" onClick={() => setShowCreateModal(false)}>Cancel</button>
+                <button type="submit" className="btn-modal-submit" disabled={submitting}>
+                  {submitting ? 'Submitting...' : '✓ Submit to Warehouse'}
                 </button>
               </div>
             </form>
@@ -821,103 +626,63 @@ export function TenantRestockPage() {
         </div>
       )}
 
-      {/* Pay Warehouse Supplier Modal */}
+      {/* ─── PAY WAREHOUSE SUPPLIER MODAL ────────────────────── */}
       {payingOrder && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '1rem',
-          }}
-        >
-          <div
-            style={{
-              background: '#ffffff',
-              borderRadius: 14,
-              maxWidth: 480,
-              width: '100%',
-              padding: '1.5rem',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-            }}
-          >
-            <h3 style={{ margin: '0 0 0.5rem', fontSize: '1.25rem', color: '#0f172a' }}>
-              💳 Pay Warehouse Invoice
-            </h3>
-            <p className="muted" style={{ fontSize: '0.85rem', margin: '0 0 1rem' }}>
-              Settle supplier restock purchase order for <strong>{payingOrder.order_number}</strong>
-            </p>
-
-            <div style={{ background: '#f8fafc', borderRadius: 8, padding: '1rem', marginBottom: '1.25rem', border: '1px solid #e2e8f0' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem' }}>
-                <span style={{ color: '#64748b' }}>Warehouse:</span>
-                <strong style={{ color: '#1e293b' }}>{payingOrder.warehouse_name}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem' }}>
-                <span style={{ color: '#64748b' }}>Total Units:</span>
-                <strong style={{ color: '#1e293b' }}>{payingOrder.total_items} items</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.05rem', paddingTop: '0.5rem', borderTop: '1px dashed #cbd5e1' }}>
-                <span>Invoice Total:</span>
-                <strong style={{ color: '#16a34a', fontFamily: 'JetBrains Mono, monospace', fontSize: '1.2rem' }}>
-                  ${Number(payingOrder.total_cost || 0).toFixed(2)}
-                </strong>
+        <div className="restock-modal-backdrop">
+          <div className="restock-modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="restock-modal-header">
+              <div>
+                <h3>💳 Pay Warehouse Invoice</h3>
+                <p>Settle supplier restock purchase order for <strong>{payingOrder.order_number}</strong></p>
               </div>
             </div>
 
-            <div style={{ marginBottom: '1.25rem' }}>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.5rem' }}>
-                Select Payment Gateway:
-              </label>
-              <select
-                value={payGateway}
-                onChange={(e) => setPayGateway(e.target.value)}
-                style={{ width: '100%', padding: '0.75rem', borderRadius: 8, border: '1px solid #cbd5e1', fontWeight: 600, fontSize: '0.9rem' }}
-              >
+            <div className="restock-modal-summary-box">
+              <div className="restock-summary-row">
+                <span>Warehouse</span>
+                <strong>{payingOrder.warehouse_name}</strong>
+              </div>
+              <div className="restock-summary-row">
+                <span>Total Units</span>
+                <strong>{payingOrder.total_items} items</strong>
+              </div>
+              <div className="restock-summary-row total">
+                <span>Invoice Total</span>
+                <strong>${Number(payingOrder.total_cost || 0).toFixed(2)}</strong>
+              </div>
+            </div>
+
+            <div className="restock-form-group">
+              <label>Select Payment Gateway</label>
+              <select value={payGateway} onChange={(e) => setPayGateway(e.target.value)} style={{ fontWeight: 600 }}>
                 <option value="STRIPE">🌎 Stripe (International Cards / Apple Pay / USD)</option>
                 <option value="SSLCOMMERZ">🇧🇩 SSLCOMMERZ (bKash / Nagad / Local Cards / BDT)</option>
               </select>
-
-              {payGateway === 'STRIPE' && (
-                <div style={{ marginTop: '0.75rem', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 6, padding: '0.65rem', fontSize: '0.82rem', color: '#166534' }}>
-                  ✓ Corporate Card & B2B Wire settlement via Stripe PaymentIntents in USD.
-                </div>
-              )}
-              {payGateway === 'SSLCOMMERZ' && (
-                <div style={{ marginTop: '0.75rem', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 6, padding: '0.65rem', fontSize: '0.82rem', color: '#1e40af' }}>
-                  ✓ Bangladesh local banking, bKash, & Nagad verified via SSLCOMMERZ IPN in BDT.
-                </div>
-              )}
             </div>
 
-            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                onClick={() => setPayingOrder(null)}
-                disabled={isProcessingPayment}
-                className="btn-secondary"
-                style={{ padding: '0.6rem 1rem', fontSize: '0.85rem' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmWarehousePayment}
-                disabled={isProcessingPayment}
-                className="btn-primary"
-                style={{ padding: '0.6rem 1.25rem', fontSize: '0.85rem', background: '#16a34a' }}
-              >
+            {payGateway === 'STRIPE' && (
+              <div className="restock-gateway-info stripe">
+                ✓ Corporate Card &amp; B2B Wire settlement via Stripe PaymentIntents in USD.
+              </div>
+            )}
+            {payGateway === 'SSLCOMMERZ' && (
+              <div className="restock-gateway-info sslcommerz">
+                ✓ Bangladesh local banking, bKash, &amp; Nagad verified via SSLCOMMERZ IPN in BDT.
+              </div>
+            )}
+
+            <div className="restock-modal-footer">
+              <button className="btn-modal-cancel" onClick={() => setPayingOrder(null)} disabled={isProcessingPayment}>Cancel</button>
+              <button className="btn-modal-submit" onClick={handleConfirmWarehousePayment} disabled={isProcessingPayment}>
                 {isProcessingPayment ? 'Processing Settlement...' : `✓ Settle $${Number(payingOrder.total_cost || 0).toFixed(2)}`}
               </button>
             </div>
           </div>
         </div>
       )}
+
+      {/* ─── CONFIRM DIALOG ──────────────────────────────────── */}
+      {confirmDialog && <ConfirmDialog {...confirmDialog} />}
     </div>
   )
 }

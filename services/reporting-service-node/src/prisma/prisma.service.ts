@@ -9,7 +9,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
   constructor() {
     const dbUrl =
       process.env.DATABASE_URL ||
-      'postgresql://postgres:postgres@postgres:5432/reporting';
+      'postgresql://postgres:postgres@postgres:5432/reporting_db';
+
     const adapter = new PrismaPg(dbUrl);
     super({ adapter });
   }

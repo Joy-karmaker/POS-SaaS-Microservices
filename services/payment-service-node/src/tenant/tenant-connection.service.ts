@@ -79,6 +79,13 @@ export class TenantConnectionService implements OnModuleDestroy {
     return client;
   }
 
+  async getTenantIds(): Promise<number[]> {
+    const result = await this.controlPlanePool.query('SELECT id FROM tenants');
+    return result.rows
+      .map((tenant) => Number(tenant.id))
+      .filter((tenantId) => Number.isInteger(tenantId) && tenantId > 0);
+  }
+
   async getPool(tenantId: number): Promise<Pool> {
     await this.getClient(tenantId);
     return this.tenantPools.get(Number(tenantId))!;

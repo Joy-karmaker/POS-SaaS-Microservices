@@ -67,11 +67,21 @@ export class ReportsService {
     if (date) {
       where.date = new Date(date);
     }
-    return this.prisma.dailySale.findMany({
+    const rows = await this.prisma.dailySale.findMany({
       where,
       orderBy: { date: 'desc' },
     });
+    return rows.map((r) => ({
+      id: Number(r.id),
+      tenant_id: Number(r.tenant_id),
+      date: r.date,
+      total_sales: Number(r.total_sales),
+      total_orders: r.total_orders,
+      total_items: r.total_items,
+      updated_at: r.updated_at,
+    }));
   }
+
 
   async getSummary(tenantId: number) {
     const rows = await this.prisma.dailySale.findMany({

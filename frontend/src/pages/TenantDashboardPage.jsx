@@ -1,12 +1,33 @@
 import { useEffect, useRef, useState } from 'react'
-import { HealthCard } from '../components/HealthCard'
-import { TenantNav } from '../components/TenantNav'
-import { useServiceHealth } from '../hooks/useServiceHealth'
-import { getAnalyticsSummary, getForecastList, seedSimulationSales, recalculateAnalytics } from '../api/analyticsApi'
-import { createRestockOrder } from '../api/restockApi'
 import { io } from 'socket.io-client'
+import {
+  getAnalyticsSummary,
+  getForecastList,
+  recalculateAnalytics,
+  seedSimulationSales,
+} from '../api/analyticsApi'
+import { createRestockOrder } from '../api/restockApi'
+import { HealthCard } from '../components/HealthCard'
+import {
+  ActivityIcon,
+  AlertCircleIcon,
+  AlertTriangleIcon,
+  CheckCircleIcon,
+  CheckIcon,
+  FlameIcon,
+  PackageIcon,
+  RefreshCwIcon,
+  TrendingUpIcon,
+  WarehouseIcon,
+  XIcon,
+  ZapIcon,
+} from '../components/Icons'
+import { TenantNav } from '../components/TenantNav'
+import { ThemeToggle } from '../components/ThemeToggle'
+import { useServiceHealth } from '../hooks/useServiceHealth'
+import '../styles/dashboard.css'
 
-export function TenantDashboardPage({ user }) {
+export function TenantDashboardPage() {
   const { healthItems, isCheckingHealth, refreshHealth } = useServiceHealth()
   const [summary, setSummary] = useState({ outOfStock: 0, criticalRisk: 0, lowRisk: 0, stable: 0 })
   const [topProduct, setTopProduct] = useState(null)
@@ -18,17 +39,32 @@ export function TenantDashboardPage({ user }) {
   const [seeding, setSeeding] = useState(false)
   const [recalculating, setRecalculating] = useState(false)
   const [seedCount, setSeedCount] = useState(1000)
+  const [socketConnected, setSocketConnected] = useState(false)
+  const [riskFilter, setRiskFilter] = useState('all') // 'all' | 'out' | 'critical' | 'low' | 'stable'
+  const [showHealth, setShowHealth] = useState(false)
+
+  // Non-blocking in-app toast
+  const [toast, setToast] = useState(null)
+
+  const showToast = (type, message) => {
+    setToast({ type, message })
+    setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev))
+    }, 4500)
+  }
 
   // 1-Click Warehouse Restock modal states
   const [restockProduct, setRestockProduct] = useState(null)
   const [restockQty, setRestockQty] = useState(50)
   const [restockWarehouse, setRestockWarehouse] = useState('Central Distribution Hub')
+  const [restockNotes, setRestockNotes] = useState('')
   const [isSubmittingRestock, setIsSubmittingRestock] = useState(false)
 
   const handleOpenRestock = (p) => {
     setRestockProduct(p)
     const suggested = Math.max(25, Math.ceil(Number(p.sales_velocity || 0) * 14))
     setRestockQty(suggested)
+    setRestockNotes(`Auto-replenishment order from Stock-out Forecast: current stock was ${p.stock_quantity}`)
   }
 
   const handleConfirmRestock = async (e) => {
@@ -38,14 +74,17 @@ export function TenantDashboardPage({ user }) {
     try {
       await createRestockOrder({
         warehouse_name: restockWarehouse,
-        notes: `Urgent restock triggered from Stock-out Forecast: current stock was ${restockProduct.stock_quantity}`,
+        notes: restockNotes || `Urgent restock for ${restockProduct.name}`,
         items: [{ product_id: restockProduct.id, quantity: Number(restockQty) }],
       })
-      alert(`Restock order for ${restockQty} units of "${restockProduct.name}" submitted to ${restockWarehouse}!\n\nYou can track shipment and mark as Received in the Restock tab.`)
+      showToast(
+        'success',
+        `Restock order for ${restockQty} units of "${restockProduct.name}" submitted to ${restockWarehouse}! Track shipment in the Restock tab.`
+      )
       setRestockProduct(null)
     } catch (err) {
       console.error(err)
-      alert(err.response?.data?.message || 'Failed to submit restock order')
+      showToast('error', err.response?.data?.message || 'Failed to submit restock order')
     } finally {
       setIsSubmittingRestock(false)
     }
@@ -56,8 +95,8 @@ export function TenantDashboardPage({ user }) {
     try {
       const res = await getAnalyticsSummary()
       if (res) {
-        setSummary(res.summary)
-        setTopProduct(res.topProduct)
+        setSummary(res.summary || { outOfStock: 0, criticalRisk: 0, lowRisk: 0, stable: 0 })
+        setTopProduct(res.topProduct || null)
       }
     } catch (err) {
       console.error('Failed to load analytics summary', err)
@@ -71,7 +110,7 @@ export function TenantDashboardPage({ user }) {
       const res = await getForecastList({ page, limit })
       if (res && res.data) {
         setForecastProducts(res.data)
-        setMeta(res.meta)
+        setMeta(res.meta || { total: res.data.length, totalPages: 1 })
       }
     } catch (err) {
       console.error('Failed to load forecast list', err)
@@ -80,8 +119,6 @@ export function TenantDashboardPage({ user }) {
     }
   }
 
-  // Keep the socket listeners connected while always calling the latest
-  // pagination-aware refresh functions.
   const fetchSummaryRef = useRef(fetchSummary)
   const fetchForecastRef = useRef(fetchForecast)
   fetchSummaryRef.current = fetchSummary
@@ -103,27 +140,28 @@ export function TenantDashboardPage({ user }) {
       path: '/catalog/socket.io',
       transports: ['websocket'],
       upgrade: false,
-      // The access token is deliberately an HTTP-only cookie, so Socket.IO
-      // must include credentials during the handshake as well.
       withCredentials: true,
     })
 
     socket.on('connect', () => {
-      console.log('Connected to real-time analytics sync channel')
+      setSocketConnected(true)
     })
 
     socket.on('connect_error', (err) => {
       console.warn('Real-time analytics connection failed:', err.message)
+      setSocketConnected(false)
+    })
+
+    socket.on('disconnect', () => {
+      setSocketConnected(false)
     })
 
     socket.on('stock_updated', () => {
-      // Refresh analytics in background on any stock adjustments
       fetchSummaryRef.current()
       fetchForecastRef.current()
     })
 
     socket.on('product_updated', () => {
-      // Refresh analytics in background on any product updates
       fetchSummaryRef.current()
       fetchForecastRef.current()
     })
@@ -131,8 +169,6 @@ export function TenantDashboardPage({ user }) {
     return () => {
       socket.disconnect()
     }
-  // A socket connection is independent of pagination. Recreating it when a
-  // user changes page/limit can abort an in-flight WebSocket handshake.
   }, [])
 
   // Handlers
@@ -141,12 +177,12 @@ export function TenantDashboardPage({ user }) {
     setSeeding(true)
     try {
       const res = await seedSimulationSales(seedCount)
-      alert(res.message || 'Seeded sales successfully!')
+      showToast('success', res.message || `Successfully simulated ${seedCount.toLocaleString()} sales transactions!`)
       fetchSummaryRef.current()
       fetchForecastRef.current()
     } catch (err) {
       console.error(err)
-      alert('Failed to seed simulation sales data')
+      showToast('error', 'Failed to seed simulation sales data')
     } finally {
       setSeeding(false)
     }
@@ -156,247 +192,440 @@ export function TenantDashboardPage({ user }) {
     setRecalculating(true)
     try {
       const res = await recalculateAnalytics()
-      alert(res.message || 'Forecasting models recalculated!')
+      showToast('success', res.message || 'Inventory velocity & forecasting models recalculated!')
       fetchSummaryRef.current()
       fetchForecastRef.current()
     } catch (err) {
       console.error(err)
-      alert('Failed to recalculate forecasts')
+      showToast('error', 'Failed to recalculate forecasts')
     } finally {
       setRecalculating(false)
     }
   }
 
+  // Calculate product risk level
+  const getProductRisk = (p) => {
+    if (p.stock_quantity === 0) return 'out'
+    if (!p.stock_out_date || parseFloat(p.sales_velocity) === 0) return 'stable'
+    const date = new Date(p.stock_out_date)
+    const now = new Date()
+    const diffDays = Math.ceil((date.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+    if (diffDays <= 3) return 'critical'
+    if (diffDays <= 7) return 'low'
+    return 'stable'
+  }
+
+  // Filter products locally if a filter pill is active
+  const displayedProducts = forecastProducts.filter((p) => {
+    if (riskFilter === 'all') return true
+    return getProductRisk(p) === riskFilter
+  })
+
   // Format stock-out dates beautifully
-  const formatStockOutDate = (product) => {
+  const renderStockOutBadge = (product) => {
     if (product.stock_quantity === 0) {
-      return <span style={{ color: '#ef4444', fontWeight: 'bold' }}>OUT OF STOCK</span>
+      return (
+        <span className="dash-risk-tag out">
+          <AlertCircleIcon size={14} />
+          <span>OUT OF STOCK</span>
+        </span>
+      )
     }
-    
+
     if (!product.stock_out_date || parseFloat(product.sales_velocity) === 0) {
-      return <span style={{ color: '#64748b' }}>Stable (No Sales)</span>
+      return (
+        <span className="dash-risk-tag zero-sales">
+          <span>Stable (No Recent Sales)</span>
+        </span>
+      )
     }
 
     const date = new Date(product.stock_out_date)
     const now = new Date()
-    const diffTime = date.getTime() - now.getTime()
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
+    const diffDays = Math.ceil((date.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
 
     if (diffDays <= 0) {
-      return <span style={{ color: '#ef4444', fontWeight: 'bold' }}>Stocks out today</span>
+      return (
+        <span className="dash-risk-tag out">
+          <AlertCircleIcon size={14} />
+          <span>Stocks out today</span>
+        </span>
+      )
     }
     if (diffDays === 1) {
-      return <span style={{ color: '#ef4444', fontWeight: 'bold' }}>Stocks out tomorrow</span>
+      return (
+        <span className="dash-risk-tag critical">
+          <AlertTriangleIcon size={14} />
+          <span>Stocks out tomorrow</span>
+        </span>
+      )
     }
     if (diffDays <= 3) {
-      return <span style={{ color: '#f97316', fontWeight: 600 }}>Stocks out in {diffDays} days</span>
+      return (
+        <span className="dash-risk-tag critical">
+          <AlertTriangleIcon size={14} />
+          <span>Stocks out in {diffDays} days</span>
+        </span>
+      )
     }
     if (diffDays <= 7) {
-      return <span style={{ color: '#eab308', fontWeight: 500 }}>Stocks out in {diffDays} days</span>
+      return (
+        <span className="dash-risk-tag low">
+          <ZapIcon size={14} />
+          <span>Stocks out in {diffDays} days</span>
+        </span>
+      )
     }
 
-    return <span style={{ color: '#10b981' }}>{date.toLocaleDateString()} (In {diffDays} days)</span>
+    return (
+      <span className="dash-risk-tag stable">
+        <CheckIcon size={14} />
+        <span>{date.toLocaleDateString()} ({diffDays}d)</span>
+      </span>
+    )
   }
 
   return (
-    <main className="content-grid" style={{ maxWidth: '1400px' }}>
-      
-      {/* Overview Block */}
-      <article className="card span-2" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <h2 style={{ margin: 0 }}>Inventory Analytics & Forecasting</h2>
-            <p className="muted">Predictive inventory velocity engine. Avoid stock-outs before they happen.</p>
-          </div>
-          <button 
-            disabled={recalculating} 
-            onClick={handleRecalculate}
-            className="btn-primary"
-            style={{ width: 'auto', padding: '0.5rem 1rem', fontSize: '0.85rem' }}
+    <div className="dash-shell">
+      {/* Toast Notification */}
+      {toast && (
+        <div className={`dash-toast ${toast.type}`}>
+          {toast.type === 'success' ? (
+            <CheckCircleIcon size={18} />
+          ) : (
+            <AlertCircleIcon size={18} />
+          )}
+          <span>{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            style={{ background: 'transparent', border: 'none', color: '#ffffff', cursor: 'pointer', padding: 0 }}
           >
-            {recalculating ? 'Recalculating...' : 'Force Recalculate'}
+            <XIcon size={14} />
           </button>
         </div>
-        <TenantNav />
-      </article>
+      )}
 
-      {/* KPI Stats Row */}
-      <div className="span-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.5rem' }}>
-        
-        {/* Out of Stock Card */}
-        <div className="card" style={{ padding: '1.5rem', background: 'rgba(239, 68, 68, 0.05)', border: '1px solid rgba(239, 68, 68, 0.15)', display: 'flex', gap: '1rem', alignItems: 'center', transition: 'all 0.2s' }}>
-          <div style={{ width: '50px', height: '50px', borderRadius: '12px', background: 'rgba(239, 68, 68, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ef4444', fontSize: '1.5rem' }}>
-            🚫
+      {/* DASHBOARD HEADER & WORKSPACE NAVIGATION */}
+      <section className="dash-header-card">
+        <div className="dash-header-top">
+          <div className="dash-title-group">
+            <h2>
+              <TrendingUpIcon size={26} style={{ color: '#2d807d' }} />
+              <span>Inventory Analytics &amp; Forecasting</span>
+            </h2>
+            <p>
+              <span>Predictive inventory velocity engine. Avoid stock-outs before they happen.</span>
+              <span className={`dash-telemetry-badge ${socketConnected ? '' : 'disconnected'}`}>
+                <span className="pulse-dot" style={{ background: socketConnected ? '#10b981' : '#ef4444' }} />
+                <span>{socketConnected ? 'Live Socket Sync' : 'Socket Reconnecting'}</span>
+              </span>
+            </p>
           </div>
-          <div>
-            <div style={{ fontSize: '1.75rem', fontWeight: 'bold', color: '#ef4444', fontFamily: 'JetBrains Mono' }}>{summary.outOfStock}</div>
-            <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#991b1b' }}>Out of Stock</div>
-          </div>
-        </div>
 
-        {/* Critical Risk Card */}
-        <div className="card" style={{ 
-          padding: '1.5rem', 
-          background: summary.criticalRisk > 0 ? 'rgba(249, 115, 22, 0.05)' : 'rgba(255, 255, 255, 0.8)', 
-          border: summary.criticalRisk > 0 ? '1px solid rgba(249, 115, 22, 0.25)' : '1px solid var(--border)', 
-          display: 'flex', 
-          gap: '1rem', 
-          alignItems: 'center',
-          animation: summary.criticalRisk > 0 ? 'pulse 2s infinite' : 'none'
-        }}>
-          <div style={{ width: '50px', height: '50px', borderRadius: '12px', background: 'rgba(249, 115, 22, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f97316', fontSize: '1.5rem' }}>
-            ⚠️
-          </div>
-          <div>
-            <div style={{ fontSize: '1.75rem', fontWeight: 'bold', color: '#f97316', fontFamily: 'JetBrains Mono' }}>{summary.criticalRisk}</div>
-            <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#c2410c' }}>Critical Risk (&lt;3 days)</div>
-          </div>
-        </div>
-
-        {/* Low Risk Card */}
-        <div className="card" style={{ padding: '1.5rem', background: 'rgba(234, 179, 8, 0.05)', border: '1px solid rgba(234, 179, 8, 0.25)', display: 'flex', gap: '1rem', alignItems: 'center' }}>
-          <div style={{ width: '50px', height: '50px', borderRadius: '12px', background: 'rgba(234, 179, 8, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#eab308', fontSize: '1.5rem' }}>
-            🔔
-          </div>
-          <div>
-            <div style={{ fontSize: '1.75rem', fontWeight: 'bold', color: '#eab308', fontFamily: 'JetBrains Mono' }}>{summary.lowRisk}</div>
-            <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#854d0e' }}>Low Risk (3-7 days)</div>
-          </div>
-        </div>
-
-        {/* Stable Card */}
-        <div className="card" style={{ padding: '1.5rem', background: 'rgba(16, 185, 129, 0.05)', border: '1px solid rgba(16, 185, 129, 0.25)', display: 'flex', gap: '1rem', alignItems: 'center' }}>
-          <div style={{ width: '50px', height: '50px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981', fontSize: '1.5rem' }}>
-            ✅
-          </div>
-          <div>
-            <div style={{ fontSize: '1.75rem', fontWeight: 'bold', color: '#10b981', fontFamily: 'JetBrains Mono' }}>{summary.stable}</div>
-            <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#065f46' }}>Healthy / Stable</div>
-          </div>
-        </div>
-
-      </div>
-
-      {/* Seeding Simulation Card */}
-      <article className="card">
-        <h2>🔥 Sales History Simulator</h2>
-        <p className="muted" style={{ marginBottom: '1.25rem' }}>
-          Generate random sales history over the past 30 days to check data scaling aggregations.
-        </p>
-        <form onSubmit={handleSeedSales} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label>Number of Sales Transactions</label>
-            <select 
-              value={seedCount} 
-              onChange={e => setSeedCount(Number(e.target.value))}
-              style={{ width: '100%', padding: '0.875rem 1rem', borderRadius: '12px', border: '1px solid var(--border)', fontSize: '1rem', background: 'white' }}
+          <div className="dash-actions-toolbar">
+            <ThemeToggle />
+            <button
+              type="button"
+              className="dash-page-btn"
+              onClick={() => setShowHealth(!showHealth)}
+              title="Toggle Live Cluster Health Panel"
             >
-              <option value={100}>100 transactions</option>
-              <option value={500}>500 transactions</option>
-              <option value={1000}>1,000 transactions</option>
-              <option value={2500}>2,500 transactions (Stress test)</option>
-            </select>
-          </div>
-          <button 
-            type="submit" 
-            className="btn-primary" 
-            disabled={seeding}
-            style={{ padding: '0.75rem 1rem' }}
-          >
-            {seeding ? 'Generating Transactions & recalculating...' : `Simulate ${seedCount.toLocaleString()} Sales`}
-          </button>
-        </form>
+              <ActivityIcon size={16} />
+              <span>{showHealth ? 'Hide Health' : 'Live Health'}</span>
+            </button>
 
-        {topProduct && (
-          <div style={{ marginTop: '1.5rem', padding: '1rem', background: 'rgba(45, 128, 125, 0.08)', borderRadius: '12px', border: '1px solid rgba(45, 128, 125, 0.15)', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-            <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: 'var(--primary)', textTransform: 'uppercase' }}>🔥 Top Sales Velocity</div>
-            <strong style={{ fontSize: '1.1rem', color: '#0f172a' }}>{topProduct.name}</strong>
-            <span style={{ fontSize: '0.9rem', color: '#475569' }}>
-              Selling at <strong style={{ color: 'var(--primary)', fontFamily: 'JetBrains Mono' }}>{topProduct.sales_velocity}</strong> units / day
+            <button
+              type="button"
+              className="dash-btn-recalc"
+              disabled={recalculating}
+              onClick={handleRecalculate}
+            >
+              <RefreshCwIcon size={16} className={recalculating ? 'spinner-icon' : ''} />
+              <span>{recalculating ? 'Recalculating Models...' : 'Force Recalculate'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Tenant Navigation Tabs */}
+        <TenantNav />
+      </section>
+
+      {/* Optional Collapsible Service Health Panel */}
+      {showHealth && (
+        <section style={{ animation: 'dash-fade-in 0.25s ease-out' }}>
+          <HealthCard
+            healthItems={healthItems}
+            isCheckingHealth={isCheckingHealth}
+            onRefresh={refreshHealth}
+            title="Cluster Service Health"
+          />
+        </section>
+      )}
+
+      {/* KPI METRICS CARDS */}
+      <section className="dash-kpi-grid">
+        {/* Out of Stock Card */}
+        <div className="dash-kpi-card out-of-stock">
+          <div className="dash-kpi-icon-wrap">
+            <AlertCircleIcon size={24} />
+          </div>
+          <div className="dash-kpi-body">
+            <div className="dash-kpi-value">{summary.outOfStock}</div>
+            <div className="dash-kpi-title">Out of Stock</div>
+            <div className="dash-kpi-subtext">Immediate restock required</div>
+          </div>
+        </div>
+
+        {/* Critical Risk Card (< 3 Days) */}
+        <div className="dash-kpi-card critical-risk">
+          <div className="dash-kpi-icon-wrap">
+            <AlertTriangleIcon size={24} />
+          </div>
+          <div className="dash-kpi-body">
+            <div className="dash-kpi-value">{summary.criticalRisk}</div>
+            <div className="dash-kpi-title">Critical Risk (&lt;3 Days)</div>
+            <div className="dash-kpi-subtext">Depletion imminent</div>
+          </div>
+        </div>
+
+        {/* Low Risk Card (3–7 Days) */}
+        <div className="dash-kpi-card low-risk">
+          <div className="dash-kpi-icon-wrap">
+            <ZapIcon size={24} />
+          </div>
+          <div className="dash-kpi-body">
+            <div className="dash-kpi-value">{summary.lowRisk}</div>
+            <div className="dash-kpi-title">Low Risk (3–7 Days)</div>
+            <div className="dash-kpi-subtext">Monitor replenishment</div>
+          </div>
+        </div>
+
+        {/* Healthy & Stable Card (> 7 Days) */}
+        <div className="dash-kpi-card healthy-stable">
+          <div className="dash-kpi-icon-wrap">
+            <CheckCircleIcon size={24} />
+          </div>
+          <div className="dash-kpi-body">
+            <div className="dash-kpi-value">{summary.stable}</div>
+            <div className="dash-kpi-title">Healthy &amp; Stable</div>
+            <div className="dash-kpi-subtext">Sufficient buffer</div>
+          </div>
+        </div>
+      </section>
+
+      {/* SPOTLIGHT & SIMULATOR ROW */}
+      <section className="dash-spotlight-row">
+        {/* Top Product Velocity Spotlight */}
+        <article className="dash-spotlight-card">
+          <div className="dash-spotlight-head">
+            <span className="dash-spotlight-badge">
+              <FlameIcon size={14} />
+              <span>Highest Sales Velocity</span>
+            </span>
+            <span style={{ fontSize: '0.8rem', color: '#64748b', fontFamily: 'JetBrains Mono' }}>
+              30-Day Rolling Buffer
             </span>
           </div>
-        )}
-      </article>
 
-      {/* Service Health Card */}
-      <HealthCard
-        healthItems={healthItems}
-        isCheckingHealth={isCheckingHealth}
-        onRefresh={refreshHealth}
-      />
+          {topProduct ? (
+            <div className="dash-spotlight-info">
+              <div>
+                <div className="dash-spotlight-name">{topProduct.name}</div>
+                <div style={{ fontSize: '0.82rem', color: '#64748b', marginTop: '0.2rem' }}>
+                  SKU: <span className="dash-sku-pill">{topProduct.sku || 'N/A'}</span> • Current Stock: <strong>{topProduct.stock_quantity ?? 0} units</strong>
+                </div>
+              </div>
 
-      {/* Stock-out Forecast List Table */}
-      <article className="card span-2">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-          <h2 style={{ margin: 0 }}>🚨 Stock-out Date Predictions</h2>
-          <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 500 }}>Sorted by Risk Urgency</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                <div className="dash-spotlight-rate">
+                  <span className="dash-spotlight-rate-num">{topProduct.sales_velocity}</span>
+                  <span className="dash-spotlight-rate-label">units / day</span>
+                </div>
+                <button
+                  type="button"
+                  className="dash-btn-restock-action"
+                  style={{ background: '#2d807d' }}
+                  onClick={() => handleOpenRestock(topProduct)}
+                >
+                  <PackageIcon size={14} />
+                  <span>Restock</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ padding: '1rem 0', color: '#64748b', fontSize: '0.9rem' }}>
+              No sales activity recorded yet. Run a simulation or process transactions at the POS to calculate velocity.
+            </div>
+          )}
+        </article>
+
+        {/* Historical Sales Simulator */}
+        <article className="dash-simulator-card">
+          <div className="dash-simulator-header">
+            <h3>
+              <ZapIcon size={18} style={{ color: '#0f766e' }} />
+              <span>Sales History Simulator</span>
+            </h3>
+            <p>
+              Generate historical transaction volume over 30 days to stress test velocity forecasting.
+            </p>
+          </div>
+
+          <form className="dash-simulator-form" onSubmit={handleSeedSales}>
+            <select
+              className="dash-simulator-select"
+              value={seedCount}
+              onChange={(e) => setSeedCount(Number(e.target.value))}
+            >
+              <option value={100}>100 transactions (Light)</option>
+              <option value={500}>500 transactions (Standard)</option>
+              <option value={1000}>1,000 transactions (Production scale)</option>
+              <option value={2500}>2,500 transactions (Stress test)</option>
+            </select>
+
+            <button
+              type="submit"
+              className="dash-simulator-btn"
+              disabled={seeding}
+            >
+              <RefreshCwIcon size={15} className={seeding ? 'spinner-icon' : ''} />
+              <span>{seeding ? 'Simulating...' : `Simulate ${seedCount.toLocaleString()} Sales`}</span>
+            </button>
+          </form>
+        </article>
+      </section>
+
+      {/* STOCK-OUT FORECASTING DATA TABLE */}
+      <section className="dash-table-card">
+        <div className="dash-table-header">
+          <div className="dash-table-title">
+            <h3>
+              <PackageIcon size={20} style={{ color: '#2d807d' }} />
+              <span>Stock-out Date Predictions</span>
+            </h3>
+            <p>Algorithmic stock depletion forecasting sorted by replenishment urgency.</p>
+          </div>
+
+          {/* Filter Pills */}
+          <div className="dash-filter-pills" role="tablist">
+            <button
+              type="button"
+              className={`dash-filter-pill ${riskFilter === 'all' ? 'active' : ''}`}
+              onClick={() => setRiskFilter('all')}
+            >
+              All Items ({forecastProducts.length})
+            </button>
+            <button
+              type="button"
+              className={`dash-filter-pill ${riskFilter === 'out' ? 'active' : ''}`}
+              onClick={() => setRiskFilter('out')}
+            >
+              Out of Stock ({summary.outOfStock})
+            </button>
+            <button
+              type="button"
+              className={`dash-filter-pill ${riskFilter === 'critical' ? 'active' : ''}`}
+              onClick={() => setRiskFilter('critical')}
+            >
+              Critical ({summary.criticalRisk})
+            </button>
+            <button
+              type="button"
+              className={`dash-filter-pill ${riskFilter === 'low' ? 'active' : ''}`}
+              onClick={() => setRiskFilter('low')}
+            >
+              Low Risk ({summary.lowRisk})
+            </button>
+            <button
+              type="button"
+              className={`dash-filter-pill ${riskFilter === 'stable' ? 'active' : ''}`}
+              onClick={() => setRiskFilter('stable')}
+            >
+              Stable ({summary.stable})
+            </button>
+          </div>
         </div>
 
-        {forecastProducts.length === 0 ? (
-          <p className="muted" style={{ padding: '2rem 0', textAlign: 'center' }}>No products found. Add products in the Catalog & Inventory module.</p>
+        {displayedProducts.length === 0 ? (
+          <div style={{ padding: '3.5rem 1rem', textAlign: 'center', color: '#64748b' }}>
+            <PackageIcon size={36} style={{ color: '#94a3b8', marginBottom: '0.75rem' }} />
+            <div style={{ fontWeight: 600, fontSize: '1rem', color: '#334155' }}>
+              {forecastProducts.length === 0
+                ? 'No products available for forecasting'
+                : 'No products match the selected risk filter'}
+            </div>
+            <p style={{ fontSize: '0.85rem', margin: '0.35rem 0 0' }}>
+              {forecastProducts.length === 0
+                ? 'Add inventory in the Catalog module or simulate sales above.'
+                : 'Try switching the filter pill above to view all inventory items.'}
+            </p>
+          </div>
         ) : (
-          <div className="tenant-table-wrap" style={{ opacity: loading ? 0.5 : 1, transition: 'opacity 0.2s' }}>
-            <table>
+          <div className="tenant-table-wrap" style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 0.2s' }}>
+            <table className="dash-table">
               <thead>
                 <tr>
-                  <th>Product</th>
+                  <th>Product Details</th>
                   <th>Category</th>
                   <th style={{ textAlign: 'center' }}>Current Stock</th>
-                  <th style={{ textAlign: 'center' }}>Sales Velocity (Qty/Day)</th>
-                  <th style={{ textAlign: 'right' }}>Predicted Stock-out Date</th>
-                  <th style={{ textAlign: 'center' }}>Action</th>
+                  <th style={{ textAlign: 'center' }}>Sales Velocity</th>
+                  <th style={{ textAlign: 'right' }}>Predicted Stock-out</th>
+                  <th style={{ textAlign: 'center' }}>Replenish</th>
                 </tr>
               </thead>
               <tbody>
-                {forecastProducts.map((p) => {
-                  const riskLevel = p.stock_quantity === 0 ? 'out' : 
-                                    p.stock_out_date && (new Date(p.stock_out_date).getTime() - new Date().getTime()) / (1000*60*60*24) <= 3 ? 'critical' :
-                                    p.stock_out_date && (new Date(p.stock_out_date).getTime() - new Date().getTime()) / (1000*60*60*24) <= 7 ? 'low' : 'stable';
-                  
-                  let trBg = 'transparent';
-                  if (riskLevel === 'out') trBg = 'rgba(239, 68, 68, 0.02)';
-                  else if (riskLevel === 'critical') trBg = 'rgba(249, 115, 22, 0.02)';
-
+                {displayedProducts.map((p) => {
+                  const riskLevel = getProductRisk(p)
                   return (
-                    <tr key={p.id} style={{ background: trBg }}>
+                    <tr key={p.id}>
                       <td>
-                        <strong style={{ color: '#0f172a' }}>{p.name}</strong>
-                        <div className="muted" style={{ fontSize: '0.75rem', fontFamily: 'JetBrains Mono', marginTop: '2px' }}>SKU: {p.sku || '-'}</div>
+                        <strong style={{ color: '#0f172a', fontSize: '0.95rem' }}>{p.name}</strong>
+                        <div>
+                          <span className="dash-sku-pill">SKU: {p.sku || 'N/A'}</span>
+                        </div>
                       </td>
-                      <td>{p.category?.name || <span className="muted">None</span>}</td>
-                      <td style={{ textAlign: 'center', fontFamily: 'JetBrains Mono', fontWeight: 600 }}>
-                        <span style={{ 
-                          color: p.stock_quantity === 0 ? '#ef4444' : p.stock_quantity < 5 ? '#f97316' : 'inherit'
-                        }}>
+                      <td>
+                        <span style={{ color: '#475569', fontWeight: 500 }}>
+                          {p.category?.name || <span className="muted">Uncategorized</span>}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <span
+                          className={`dash-stock-pill ${
+                            p.stock_quantity === 0
+                              ? 'out'
+                              : p.stock_quantity < 10
+                              ? 'low'
+                              : 'normal'
+                          }`}
+                        >
                           {p.stock_quantity}
                         </span>
                       </td>
-                      <td style={{ textAlign: 'center', fontFamily: 'JetBrains Mono' }}>
-                        {p.sales_velocity}
+                      <td style={{ textAlign: 'center', fontFamily: 'JetBrains Mono', fontWeight: 600, color: '#334155' }}>
+                        {p.sales_velocity} <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 400 }}>qty/d</span>
                       </td>
-                      <td style={{ textAlign: 'right', fontWeight: 500 }}>
-                        {formatStockOutDate(p)}
+                      <td style={{ textAlign: 'right' }}>
+                        {renderStockOutBadge(p)}
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         <button
-                          onClick={() => handleOpenRestock(p)}
+                          type="button"
+                          className="dash-btn-restock-action"
                           style={{
-                            background: riskLevel === 'out' ? '#ef4444' : riskLevel === 'critical' ? '#f97316' : '#16a34a',
-                            color: '#ffffff',
-                            border: 'none',
-                            borderRadius: '8px',
-                            padding: '0.35rem 0.75rem',
-                            fontSize: '0.8rem',
-                            cursor: 'pointer',
-                            fontWeight: 600,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.3rem',
-                            boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+                            background:
+                              riskLevel === 'out'
+                                ? '#dc2626'
+                                : riskLevel === 'critical'
+                                ? '#ea580c'
+                                : '#16a34a',
                           }}
-                          title="Create Purchase Order to Central Warehouse"
+                          onClick={() => handleOpenRestock(p)}
+                          title="Generate replenishment purchase order to central warehouse"
                         >
-                          📦 Restock
+                          <PackageIcon size={14} />
+                          <span>Restock</span>
                         </button>
                       </td>
                     </tr>
@@ -406,30 +635,40 @@ export function TenantDashboardPage({ user }) {
             </table>
 
             {/* Pagination Controls */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.5rem', padding: '0.5rem', background: '#f8fafc', borderRadius: '12px' }}>
-              <div style={{ fontSize: '0.85rem', color: '#64748b' }}>
-                Showing {forecastProducts.length} of {meta.total || forecastProducts.length} items
+            <div className="dash-pagination-bar">
+              <div className="dash-pagination-info">
+                Showing {displayedProducts.length} of {meta.total || forecastProducts.length} inventory items
               </div>
-              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                <button 
-                  disabled={page === 1} 
-                  onClick={() => setPage(p => p - 1)}
-                  style={{ width: 'auto', padding: '0.4rem 0.8rem', fontSize: '0.85rem', border: 'none', borderRadius: '6px', background: page === 1 ? '#f1f5f9' : 'rgba(45, 128, 125, 0.1)', color: page === 1 ? '#94a3b8' : 'var(--primary)', cursor: page === 1 ? 'not-allowed' : 'pointer', fontWeight: 600 }}
+
+              <div className="dash-pagination-controls">
+                <button
+                  type="button"
+                  className="dash-page-btn"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
                 >
-                  Prev
+                  Previous
                 </button>
-                <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 500 }}>Page {page} of {meta.totalPages || 1}</span>
-                <button 
-                  disabled={page >= (meta.totalPages || 1)} 
-                  onClick={() => setPage(p => p + 1)}
-                  style={{ width: 'auto', padding: '0.4rem 0.8rem', fontSize: '0.85rem', border: 'none', borderRadius: '6px', background: page >= (meta.totalPages || 1) ? '#f1f5f9' : 'rgba(45, 128, 125, 0.1)', color: page >= (meta.totalPages || 1) ? '#94a3b8' : 'var(--primary)', cursor: page >= (meta.totalPages || 1) ? 'not-allowed' : 'pointer', fontWeight: 600 }}
+                <span style={{ fontSize: '0.84rem', color: '#475569', fontWeight: 600, padding: '0 0.4rem' }}>
+                  Page {page} of {meta.totalPages || 1}
+                </span>
+                <button
+                  type="button"
+                  className="dash-page-btn"
+                  disabled={page >= (meta.totalPages || 1)}
+                  onClick={() => setPage((p) => p + 1)}
                 >
                   Next
                 </button>
-                <select 
-                  value={limit} 
-                  onChange={e => { setLimit(Number(e.target.value)); setPage(1); }} 
-                  style={{ padding: '0.3rem', fontSize: '0.85rem', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+
+                <select
+                  className="dash-limit-select"
+                  value={limit}
+                  onChange={(e) => {
+                    setLimit(Number(e.target.value))
+                    setPage(1)
+                  }}
+                  title="Rows per page"
                 >
                   <option value={5}>5 / page</option>
                   <option value={10}>10 / page</option>
@@ -439,80 +678,83 @@ export function TenantDashboardPage({ user }) {
             </div>
           </div>
         )}
-      </article>
+      </section>
 
-      {/* 1-Click Warehouse Restock Modal */}
+      {/* 1-CLICK WAREHOUSE RESTOCK MODAL */}
       {restockProduct && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 10000,
-            padding: '1rem',
-          }}
-          onClick={() => setRestockProduct(null)}
-        >
-          <div
-            style={{
-              background: '#ffffff',
-              borderRadius: 16,
-              maxWidth: 440,
-              width: '100%',
-              padding: '1.75rem',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' }}>
+        <div className="dash-modal-backdrop" onClick={() => setRestockProduct(null)}>
+          <div className="dash-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="dash-modal-head">
               <div>
-                <h3 style={{ margin: 0, fontSize: '1.25rem' }}>Warehouse Restock Order</h3>
-                <span className="muted" style={{ fontSize: '0.85rem' }}>Auto-replenishment recommendation</span>
+                <h3>
+                  <WarehouseIcon size={20} style={{ color: '#2d807d' }} />
+                  <span>Warehouse Restock Order</span>
+                </h3>
+                <p>Submit replenishment order to central supply chain</p>
               </div>
-              <span style={{ fontSize: '0.8rem', background: '#fee2e2', color: '#b91c1c', padding: '0.25rem 0.6rem', borderRadius: 9999, fontWeight: 600 }}>
-                Stock: {restockProduct.stock_quantity}
-              </span>
+              <button
+                type="button"
+                className="dash-modal-close-btn"
+                onClick={() => setRestockProduct(null)}
+                aria-label="Close restock modal"
+              >
+                <XIcon size={18} />
+              </button>
             </div>
 
-            <div style={{ background: '#f8fafc', borderRadius: 10, padding: '1rem', marginBottom: '1.25rem', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontWeight: 600, color: '#0f172a', fontSize: '1.05rem', marginBottom: '0.25rem' }}>
-                {restockProduct.name}
+            {/* Product Summary Card */}
+            <div className="dash-modal-product-summary">
+              <div className="dash-modal-product-name">{restockProduct.name}</div>
+              <div className="dash-modal-product-meta">
+                <span>SKU: <strong>{restockProduct.sku || 'N/A'}</strong></span>
+                <span>•</span>
+                <span>Current Stock: <strong style={{ color: restockProduct.stock_quantity === 0 ? '#dc2626' : '#ea580c' }}>{restockProduct.stock_quantity} units</strong></span>
               </div>
-              <div style={{ fontSize: '0.82rem', color: '#64748b' }}>
-                SKU: {restockProduct.sku || '—'} • Sales Velocity: <strong style={{ color: 'var(--primary)' }}>{restockProduct.sales_velocity} units/day</strong>
+              <div style={{ marginTop: '0.4rem', fontSize: '0.8rem', color: '#0f766e', fontWeight: 500 }}>
+                💡 Algorithmic Suggestion: 14-day velocity buffer = {Math.max(25, Math.ceil(Number(restockProduct.sales_velocity || 0) * 14))} units
               </div>
             </div>
 
-            <form onSubmit={handleConfirmRestock} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <form onSubmit={handleConfirmRestock} style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#334155', marginBottom: '0.35rem' }}>
                   Restock Quantity (Units):
                 </label>
                 <input
                   type="number"
                   min="1"
+                  className="auth-input"
+                  style={{ padding: '0.65rem 0.85rem', color: '#0f172a', background: '#ffffff', borderColor: '#cbd5e1' }}
                   value={restockQty}
-                  onChange={(e) => setRestockQty(Number(e.target.value))}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
+                  onChange={(e) => setRestockQty(Math.max(1, Number(e.target.value)))}
                   required
                 />
-                <span className="muted" style={{ fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
-                  * Recommended based on 14-day velocity buffer.
-                </span>
+                {/* Quick Add Chips */}
+                <div className="dash-quick-qty-chips">
+                  <button type="button" className="dash-quick-qty-chip" onClick={() => setRestockQty((q) => q + 10)}>
+                    +10
+                  </button>
+                  <button type="button" className="dash-quick-qty-chip" onClick={() => setRestockQty((q) => q + 25)}>
+                    +25
+                  </button>
+                  <button type="button" className="dash-quick-qty-chip" onClick={() => setRestockQty((q) => q + 50)}>
+                    +50
+                  </button>
+                  <button type="button" className="dash-quick-qty-chip" onClick={() => setRestockQty((q) => q + 100)}>
+                    +100
+                  </button>
+                </div>
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#334155', marginBottom: '0.35rem' }}>
                   Fulfillment Warehouse:
                 </label>
                 <select
+                  className="dash-simulator-select"
+                  style={{ width: '100%' }}
                   value={restockWarehouse}
                   onChange={(e) => setRestockWarehouse(e.target.value)}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
                 >
                   <option value="Central Distribution Hub">Central Distribution Hub</option>
                   <option value="Regional North Warehouse">Regional North Warehouse</option>
@@ -520,29 +762,42 @@ export function TenantDashboardPage({ user }) {
                 </select>
               </div>
 
+              <div>
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#334155', marginBottom: '0.35rem' }}>
+                  Order Notes (Optional):
+                </label>
+                <input
+                  type="text"
+                  className="auth-input"
+                  style={{ padding: '0.65rem 0.85rem', color: '#0f172a', background: '#ffffff', borderColor: '#cbd5e1', fontSize: '0.85rem' }}
+                  placeholder="e.g. Expedited pallet transfer"
+                  value={restockNotes}
+                  onChange={(e) => setRestockNotes(e.target.value)}
+                />
+              </div>
+
               <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
                 <button
                   type="button"
+                  className="dash-page-btn"
                   onClick={() => setRestockProduct(null)}
-                  className="btn-secondary"
-                  style={{ padding: '0.5rem 1rem', fontSize: '0.85rem' }}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmittingRestock}
-                  className="btn-primary"
-                  style={{ padding: '0.5rem 1.25rem', fontSize: '0.85rem', background: '#16a34a' }}
+                  disabled={isSubmittingRestock || restockQty <= 0}
+                  className="dash-btn-recalc"
+                  style={{ background: '#16a34a', borderColor: '#15803d' }}
                 >
-                  {isSubmittingRestock ? 'Submitting...' : `Submit Order (+${restockQty} Units)`}
+                  <PackageIcon size={16} />
+                  <span>{isSubmittingRestock ? 'Submitting PO...' : `Confirm Order (+${restockQty} Units)`}</span>
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
-
-    </main>
+    </div>
   )
 }

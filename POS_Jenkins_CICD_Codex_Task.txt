@@ -1,0 +1,205 @@
+# Codex Agent Task: Implement Local Jenkins CI/CD for POS Microservices
+
+## Goal
+
+Implement a local CI/CD workflow for the existing POS microservices monorepo. The developer must be able to open Jenkins in a browser and run **one parameterized Jenkins job**. The job should allow selecting one service or all services and choosing a pipeline action.
+
+This is an implementation task, not just a tutorial. Inspect the existing repository first, adapt to its actual structure, implement the required files, validate what can be validated locally, and document any remaining manual setup.
+
+## Existing services
+
+The repository contains these six services in the same Git repository:
+
+| Service | Stack | Container port |
+|---|---|---:|
+| `auth-service` | Laravel / PHP | 8080 |
+| `tenant-service` | Laravel / PHP | 8080 |
+| `catalog-service` | Node.js | 3000 |
+| `cart-service` | Node.js | 3000 |
+| `payment-service` | Node.js | 3000 |
+| `reporting-service` | Node.js | 3000 |
+
+Existing Nginx upstreams:
+
+```nginx
+upstream auth_service_laravel    { server auth-service:8080; }
+upstream tenant_service_laravel  { server tenant-service:8080; }
+upstream catalog_service_node    { server catalog-service:3000; }
+upstream cart_service_node       { server cart-service:3000; }
+upstream payment_service_node    { server payment-service:3000; }
+upstream reporting_service_node  { server reporting-service:3000; }
+```
+
+**Critical:** Preserve the existing Nginx upstream hostnames, service names, internal ports, environment variables, volumes, dependencies, health checks, and Docker network behavior unless repository inspection proves a change is necessary. Do not overwrite existing configuration blindly.
+
+## Required workflow
+
+Create one Jenkins Pipeline job with parameters:
+
+### `SERVICE`
+Choices:
+- `ALL`
+- `auth-service`
+- `tenant-service`
+- `catalog-service`
+- `cart-service`
+- `payment-service`
+- `reporting-service`
+
+### `ACTION`
+Choices:
+- `build-test`: checkout, install dependencies as appropriate, run tests, and validate the selected service. Do not push or deploy.
+- `publish`: run tests, build Docker image(s), and push image(s) to the configured registry. Do not deploy.
+- `build-deploy`: run tests, build Docker image(s), push image(s), deploy selected service(s), and verify deployment health.
+
+The default workflow should be manually triggered using Jenkins **Build with Parameters**. Do not create six separate Jenkins jobs or six separate build buttons. `SERVICE=ALL` should process all six services.
+
+## Repository inspection — do this first
+
+1. Inspect the full repository tree and current Git status.
+2. Find all Dockerfiles, Compose files, Nginx configuration, Laravel `composer.json` files, Node `package.json` files, lock files, test suites, build scripts, and health endpoints.
+3. Identify whether the repo already has a Jenkinsfile, CI configuration, `.env` examples, or deployment scripts.
+4. Read the existing Compose configuration carefully, including networks and service names.
+5. Do not print, copy, commit, or expose secrets from `.env` files. Do not edit production credentials.
+6. Do not assume all paths or commands match the example. Adapt the implementation to the repository found.
+7. Before making a destructive or architecture-changing edit, explain the issue and choose the least disruptive solution.
+
+## Jenkinsfile requirements
+
+Add or update a root-level `Jenkinsfile` for the single parameterized pipeline.
+
+### Pipeline behavior
+
+1. Check out the configured Git repository/branch using Jenkins SCM configuration.
+2. Validate parameters against an explicit allowlist.
+3. Derive selected service list:
+   - `ALL` means all six services.
+   - Otherwise, exactly the selected service.
+4. Run service-appropriate tests:
+   - Laravel: use Composer and the repository's actual test setup, commonly `composer install` and `php artisan test`.
+   - Node.js: use the committed lockfile and package manager, commonly `npm ci` and the actual test script.
+   - Do not invent tests or blindly assume `npm test` exists. Inspect package scripts. If tests are missing, report that clearly and add an appropriate safe validation only when justified.
+5. If the selected action is `publish` or `build-deploy`, build Docker images for selected services.
+6. Push images only for `publish` and `build-deploy`.
+7. Deploy only for `build-deploy`.
+8. For `ALL`, process each service; use parallel execution only if it is safe and useful.
+9. Use clear Jenkins stage names and log the selected service/action.
+10. Add `timestamps()`, prevent overlapping deployments with `disableConcurrentBuilds()`, and provide meaningful failure messages.
+11. Do not allow a failed test or image build to proceed to publishing or deployment.
+12. Avoid printing secrets in console output. Use Jenkins credentials bindings and shell `set +x` around credential use.
+13. Ensure registry login is cleaned up where practical, including failure paths.
+14. Keep the Jenkinsfile maintainable as new services are added. Use a clearly documented service mapping/list.
+
+## Docker image and registry requirements
+
+Use Docker Hub by default, but make registry host and namespace configurable.
+
+- Store Docker Hub username/access token in Jenkins Credentials. Use a credential ID such as `dockerhub-creds`; document how to create it.
+- Never hardcode registry passwords/tokens in the Jenkinsfile, Compose file, source code, or repository.
+- Use a unique, immutable image tag derived from the checked-out Git commit and Jenkins build number, for example `git-a1b2c3d-b42`.
+- Avoid deploying `latest`. It may optionally be pushed as a convenience tag, but deployment must use the immutable tag.
+- Image naming convention:
+  - `<registry-namespace>/pos-auth-service:<tag>`
+  - `<registry-namespace>/pos-tenant-service:<tag>`
+  - `<registry-namespace>/pos-catalog-service:<tag>`
+  - `<registry-namespace>/pos-cart-service:<tag>`
+  - `<registry-namespace>/pos-payment-service:<tag>`
+  - `<registry-namespace>/pos-reporting-service:<tag>`
+- Use each service's actual Dockerfile and appropriate build context.
+- For Laravel and Node.js, respect existing multi-stage builds, package manager, build output, runtime user, and `.dockerignore` conventions.
+- Do not copy `.env`, credentials, Git metadata, local dependencies, test artifacts, or other secrets into images.
+- Prefer non-root runtime users when compatible with the current application.
+- Do not modify Dockerfiles without checking their current behavior and application requirements first.
+
+## Deployment requirements
+
+- Use the existing Docker Compose file and service names whenever possible.
+- Deployment must pull the exact immutable image tag and recreate only the selected service(s), not the entire stack. For example, use the equivalent of `docker compose pull <service>` and `docker compose up -d --no-deps --force-recreate <service>` when appropriate.
+- Ensure Compose receives the same registry namespace and image tag that Jenkins built and pushed. Use a deliberate, documented mechanism such as an environment file generated outside source control, a controlled Compose `--env-file`, or explicit environment variables. Do not assume that exporting `IMAGE_TAG` inside Jenkins automatically makes it available to an unrelated Compose process.
+- Keep Nginx and all application containers on the existing shared Docker network. Container DNS names must remain `auth-service`, `tenant-service`, `catalog-service`, `cart-service`, `payment-service`, and `reporting-service` as applicable.
+- Do not publish internal service ports to the host unless existing architecture requires it.
+- Do not remove volumes, networks, or databases as part of deployment.
+- Avoid `docker compose down`, `docker system prune`, volume deletion, or destructive cleanup.
+- A selected service deployment must not intentionally restart Nginx or unrelated services.
+- Verify deployment using existing health checks or actual health endpoints where available. Do not invent endpoint paths. If no health check exists, report the gap and use a documented, safe verification method.
+- If health verification fails, mark the Jenkins build as failed and provide useful logs. Do not claim rollback exists unless it is implemented and tested.
+- Consider service dependencies and database migrations before deploying a service independently. Do not automatically run destructive migrations.
+
+## Jenkins and Docker environment
+
+Target environment: Windows developer PC using Docker Desktop. Jenkins may run in a container.
+
+Inspect the existing setup before choosing how Jenkins accesses Docker. Docker CLI inside a Jenkins container does not automatically provide access to the Docker daemon.
+
+- Prefer a secure and documented Docker daemon access pattern.
+- If Docker-in-Docker is used, configure TLS and persistence correctly.
+- Do not expose an unauthenticated Docker TCP daemon.
+- Explain the security implications of any Docker socket/daemon access. Avoid giving Jenkins unrestricted host-level Docker access if a safer feasible setup exists.
+- Ensure Jenkins agent has the necessary tools for the actual stages, including Git, Docker CLI, PHP/Composer for Laravel tests, and Node/npm for Node tests. A dedicated build-agent image is acceptable if needed.
+- Keep Jenkins home in a persistent volume.
+- Document initial Jenkins setup, plugin requirements, credential setup, job configuration, and first run.
+- Do not assume that Docker Desktop being installed on Windows means Docker is available inside Jenkins.
+
+## Monitoring — document as a follow-up phase or implement if the existing repo is ready
+
+The broader goal includes Prometheus and Grafana, with cAdvisor for Docker container metrics. Keep monitoring separate from the first working CI/CD implementation unless the repo already has a monitoring Compose setup.
+
+If implementing monitoring:
+- Add or update Prometheus scrape configuration and Grafana service.
+- Use cAdvisor for container CPU/memory metrics.
+- Preserve existing networks and persistent Grafana data.
+- Document URLs and initial credentials securely; do not leave default credentials exposed on a shared network.
+- Do not claim application-level metrics exist unless the services expose them or an exporter is configured.
+
+## Documentation to add
+
+Create a root-level `CI-CD-SETUP.md` documenting:
+
+1. Actual repository structure discovered.
+2. Prerequisites and environment setup for Windows + Docker Desktop.
+3. How Jenkins runs and how its agent accesses Docker.
+4. Required Jenkins plugins, if any.
+5. How to add Jenkins registry credentials.
+6. How to configure the Jenkins Pipeline job using the root `Jenkinsfile`.
+7. How to run each action:
+   - one service + `build-test`
+   - one service + `publish`
+   - one service + `build-deploy`
+   - `ALL` with each action
+8. Image naming and tag conventions.
+9. How deployment preserves Nginx networking.
+10. How to verify the result and inspect logs.
+11. Troubleshooting for Docker daemon access, registry authentication, missing test scripts, Composer/npm installation, Compose variable substitution, health checks, and port conflicts.
+12. Security caveats and any limitations that remain.
+13. How to add a seventh service safely.
+
+## Validation checklist
+
+Run all checks possible in the current environment and report exact results:
+
+- [ ] `git status` checked before and after changes.
+- [ ] Jenkinsfile syntax validated where a Jenkins validator is available.
+- [ ] All six service paths verified.
+- [ ] Dockerfiles and Compose service names verified.
+- [ ] Nginx upstream hostnames/ports preserved.
+- [ ] Actual Laravel and Node test commands verified from project files.
+- [ ] Image names/tags generated safely.
+- [ ] Registry credentials referenced only by Jenkins credential ID.
+- [ ] Compose uses the same immutable tag that Jenkins pushed.
+- [ ] Deployment targets only selected service(s).
+- [ ] No destructive volume/network/database cleanup.
+- [ ] Documentation reflects the actual implementation.
+- [ ] Any tests not run are explicitly listed with the reason.
+
+Do not claim a build, push, deployment, Jenkins startup, or health check succeeded unless it was actually executed and verified.
+
+## Working approach
+
+1. Inspect first and summarize the repository layout and any blockers.
+2. Implement the minimal safe changes that fit the current repo.
+3. Do not replace existing Compose or Nginx files wholesale.
+4. Run available static checks/tests.
+5. Review the diff for accidental secrets or unrelated changes.
+6. Summarize files changed, commands/tests run, outcomes, manual steps still required, and any assumptions.
+
+The desired end state is one parameterized Jenkins job for the POS monorepo, with per-service or all-service selection, reliable Docker image publishing, safe targeted deployment, preserved Nginx networking, and clear setup documentation.

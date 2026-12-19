@@ -1,7 +1,9 @@
 import './App.css'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { getHomePathByRole } from './auth/routeUtils'
 import { ProtectedRoute } from './components/ProtectedRoute'
+import { ShieldIcon, TerminalIcon } from './components/Icons'
+import { ThemeToggle } from './components/ThemeToggle'
 import { useAuth } from './hooks/useAuth'
 import { AdminLoginPage } from './pages/AdminLoginPage'
 import { AdminTenantsPage } from './pages/AdminTenantsPage'
@@ -15,54 +17,86 @@ import { TenantPOSPage } from './pages/TenantPOSPage'
 import { TenantRestockPage } from './pages/TenantRestockPage'
 import { TenantReportsPage } from './pages/TenantReportsPage'
 
-const PHASE_STEPS = [
-  'Phase 1: Infrastructure + Tenant Provisioning',
-  'Phase 2: Auth, Product, Inventory',
-  'Phase 3: Sales + RabbitMQ Events',
-  'Phase 4: Reporting + CQRS',
-]
-
 function App() {
   const auth = useAuth()
+  const location = useLocation()
   const isPlatformAdmin = auth.user?.role === 'platform_admin'
-  const fallbackPath = auth.isAuthenticated ? getHomePathByRole(auth.user?.role, auth.tenantProfile) : '/admin/login'
+  const fallbackPath = auth.isAuthenticated
+    ? getHomePathByRole(auth.user?.role, auth.tenantProfile)
+    : '/app/login'
+
+  const isAuthRoute =
+    !auth.isAuthenticated &&
+    (location.pathname === '/app/login' ||
+      location.pathname === '/admin/login' ||
+      location.pathname === '/')
+
+  if (isAuthRoute) {
+    return (
+      <Routes>
+        <Route path="/" element={<Navigate to="/app/login" replace />} />
+        <Route path="/admin/login" element={<AdminLoginPage auth={auth} />} />
+        <Route path="/app/login" element={<TenantLoginPage auth={auth} />} />
+        <Route path="*" element={<Navigate to="/app/login" replace />} />
+      </Routes>
+    )
+  }
 
   return (
     <div className="app-shell">
-      <header className="hero">
-        <p className="kicker">POS SaaS Demo Console</p>
-        <h1>Authentication + Tenant Console</h1>
-        <p className="subtitle">
-          Route-guarded flows are now separated for platform admin and tenant users.
-        </p>
-      </header>
-
-      <section className="phase-track" aria-label="Implementation phases">
-        {PHASE_STEPS.map((step, index) => (
-          <div className="phase-pill" key={step}>
-            <span className="phase-index">0{index + 1}</span>
-            <span>{step}</span>
-          </div>
-        ))}
-      </section>
-
       {auth.isAuthenticated ? (
-        <section className="session-strip" aria-label="Current session">
-          <div>
-            <strong>{auth.user?.username || auth.user?.email}</strong>
-            <span className="role-chip">{auth.tenantProfile?.role_name || auth.user?.role}</span>
-            <p className="muted inline">
-              {isPlatformAdmin
-                ? 'Platform scope: tenant management endpoints available.'
-                : `Tenant scope: ${auth.tenantProfile?.full_name || 'User'}`}
-            </p>
+        <header className="modern-topbar" aria-label="Session Navigation Header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 10,
+                background: 'linear-gradient(135deg, #2d807d 0%, #155250 100%)',
+                color: '#ffffff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {isPlatformAdmin ? <ShieldIcon size={20} /> : <TerminalIcon size={20} />}
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <strong style={{ fontSize: '1.05rem', color: '#0f172a' }}>OmniPOS Cloud</strong>
+                <span className="role-chip" style={{ margin: 0 }}>
+                  {auth.tenantProfile?.role_name || auth.user?.role}
+                </span>
+              </div>
+              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.1rem' }}>
+                {isPlatformAdmin ? (
+                  <span>Platform Scope: Superadmin Management</span>
+                ) : (
+                  <span>
+                    Tenant: <strong>{auth.tenantProfile?.tenant_name || 'Store'}</strong> • {auth.tenantProfile?.full_name || auth.user?.username}
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
-          <div className="card-head">
-            <button type="button" onClick={auth.logout}>
-              Logout
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={auth.logout}
+              className="dash-page-btn"
+              style={{
+                background: 'rgba(239, 68, 68, 0.08)',
+                color: '#dc2626',
+                borderColor: 'rgba(239, 68, 68, 0.25)',
+                fontWeight: 600,
+              }}
+            >
+              Sign Out
             </button>
           </div>
-        </section>
+        </header>
       ) : null}
 
       <Routes>
