@@ -1,0 +1,115 @@
+/* Catalog & Inventory Styling */
+
+.catalog-layout-grid {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (max-width: 1040px) {
+  .catalog-layout-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.category-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.category-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  transition: all 0.15s ease;
+}
+
+.category-item-row:hover {
+  border-color: var(--primary);
+  background: rgba(45, 128, 125, 0.05);
+}
+
+.category-action-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0.25rem 0.45rem;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  transition: all 0.15s ease;
+  width: auto;
+}
+
+.category-action-btn.edit {
+  color: var(--primary);
+}
+.category-action-btn.edit:hover {
+  background: rgba(45, 128, 125, 0.12);
+}
+
+.category-action-btn.delete {
+  color: #ef4444;
+}
+.category-action-btn.delete:hover {
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.product-thumb-box {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(226, 232, 240, 0.6);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  flex-shrink: 0;
+}
+
+.product-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.catalog-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.catalog-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1;
+  min-width: 260px;
+}
+
+.catalog-bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.65rem 1rem;
+  border-radius: 10px;
+  background: rgba(45, 128, 125, 0.1);
+  border: 1px solid rgba(45, 128, 125, 0.25);
+  margin-bottom: 1rem;
+}

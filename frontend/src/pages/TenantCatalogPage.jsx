@@ -1,15 +1,41 @@
-import { useEffect, useState, useMemo } from 'react'
-import { getCategories, createCategory, updateCategory, deleteCategory, getProducts, createProduct, updateProduct, deleteProduct, getProductSearchIndex } from '../api/catalogApi'
-import { TenantNav } from '../components/TenantNav'
+import { useEffect, useMemo, useState } from 'react'
 import { io } from 'socket.io-client'
+import {
+  createCategory,
+  createProduct,
+  deleteCategory,
+  deleteProduct,
+  getCategories,
+  getProductSearchIndex,
+  updateCategory,
+  updateProduct,
+} from '../api/catalogApi'
+import {
+  AlertCircleIcon,
+  AlertTriangleIcon,
+  CheckCircleIcon,
+  CheckIcon,
+  PackageIcon,
+  RefreshCwIcon,
+  SlidersIcon,
+  SparklesIcon,
+  StoreIcon,
+  XIcon,
+  ZapIcon,
+} from '../components/Icons'
+import { TenantNav } from '../components/TenantNav'
+import { ThemeToggle } from '../components/ThemeToggle'
 import { FuzzySearchIndex } from '../utils/FuzzySearchIndex'
+import '../styles/dashboard.css'
+import '../styles/catalog.css'
 
-export function TenantCatalogPage({ user }) {
+export function TenantCatalogPage() {
   const [allCategories, setAllCategories] = useState([])
   const [categories, setCategories] = useState([])
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [newCatName, setNewCatName] = useState('')
+  const [showAddProduct, setShowAddProduct] = useState(false)
   const [newProduct, setNewProduct] = useState({
     name: '',
     price: '',
@@ -17,7 +43,7 @@ export function TenantCatalogPage({ user }) {
     stock_quantity: '',
     sku: '',
     barcode: '',
-    image_url: ''
+    image_url: '',
   })
   const [searchTerm, setSearchTerm] = useState('')
   const [appliedSearchTerm, setAppliedSearchTerm] = useState('')
@@ -25,7 +51,7 @@ export function TenantCatalogPage({ user }) {
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(10)
   const [meta, setMeta] = useState({ total: 0, totalPages: 1 })
-  
+
   const [catPage, setCatPage] = useState(1)
   const [catLimit, setCatLimit] = useState(5)
   const [catMeta, setCatMeta] = useState({ total: 0, totalPages: 1 })
@@ -37,23 +63,31 @@ export function TenantCatalogPage({ user }) {
     stock_quantity: '',
     sku: '',
     barcode: '',
-    image_url: ''
+    image_url: '',
   })
   const [editingCategoryId, setEditingCategoryId] = useState(null)
   const [editCategoryName, setEditCategoryName] = useState('')
   const [selectedProductIds, setSelectedProductIds] = useState([])
+  const [toast, setToast] = useState(null)
+
+  const showToast = (type, message) => {
+    setToast({ type, message })
+    setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev))
+    }, 4000)
+  }
 
   // Fetch all categories for dropdowns
   const fetchAllCategories = async () => {
     try {
       const res = await getCategories()
-      setAllCategories(Array.isArray(res) ? res : (res.data || []))
+      setAllCategories(Array.isArray(res) ? res : res.data || [])
     } catch (err) {
       console.error('Failed to load all categories', err)
     }
   }
 
-  // Fetch paginated categories for the table
+  // Fetch paginated categories for the manager list
   const fetchCategoriesList = async () => {
     try {
       const res = await getCategories({ page: catPage, limit: catLimit })
@@ -86,7 +120,7 @@ export function TenantCatalogPage({ user }) {
       const data = await getProductSearchIndex()
       searchIndex.clear()
       searchIndex.addProducts(data)
-      setIndexVersion(v => v + 1)
+      setIndexVersion((v) => v + 1)
     } catch (err) {
       console.error('Failed to load product search index', err)
     } finally {
@@ -99,21 +133,17 @@ export function TenantCatalogPage({ user }) {
   }, [])
 
   const computeVisibleProducts = () => {
-    // 1. Get searched products from local Trie
     let filtered = appliedSearchTerm
       ? searchIndex.search(appliedSearchTerm)
       : Array.from(searchIndex.productsMap.values())
 
-    // 2. Filter by category
     if (filterCategory) {
-      filtered = filtered.filter(p => p.category_id === Number(filterCategory))
+      filtered = filtered.filter((p) => p.category_id === Number(filterCategory))
     }
 
-    // 3. Paginate
     const total = filtered.length
     const totalPages = Math.ceil(total / limit) || 1
 
-    // Safety check: reset to page 1 if current page is out of bounds
     let currentPage = page
     if (page > totalPages) {
       currentPage = 1
@@ -128,11 +158,10 @@ export function TenantCatalogPage({ user }) {
       total,
       page: currentPage,
       limit,
-      totalPages
+      totalPages,
     })
   }
 
-  // Compute products list when filters, pagination, or search index updates
   useEffect(() => {
     computeVisibleProducts()
   }, [page, limit, appliedSearchTerm, filterCategory, indexVersion])
@@ -146,41 +175,33 @@ export function TenantCatalogPage({ user }) {
       withCredentials: true,
     })
 
-    socket.on('connect', () => {
-      console.log('Connected to real-time inventory updates channel')
-    })
-
-    socket.on('connect_error', (err) => {
-      console.warn('Real-time connection failed, retrying...', err.message)
-    })
-
     socket.on('stock_updated', ({ productId, stockQuantity }) => {
       const prod = searchIndex.productsMap.get(productId)
       if (prod) {
         searchIndex.addProduct({ ...prod, stock_quantity: stockQuantity })
-        setIndexVersion(v => v + 1)
+        setIndexVersion((v) => v + 1)
       }
     })
 
     socket.on('product_updated', (updatedProduct) => {
       searchIndex.addProduct(updatedProduct)
-      setIndexVersion(v => v + 1)
+      setIndexVersion((v) => v + 1)
     })
 
-    socket.on('product_created', (newProduct) => {
-      searchIndex.addProduct(newProduct)
-      setIndexVersion(v => v + 1)
+    socket.on('product_created', (newP) => {
+      searchIndex.addProduct(newP)
+      setIndexVersion((v) => v + 1)
     })
 
     socket.on('product_deleted', (deletedProductId) => {
       searchIndex.removeProduct(deletedProductId)
-      setIndexVersion(v => v + 1)
+      setIndexVersion((v) => v + 1)
     })
 
     return () => {
       socket.disconnect()
     }
-  }, [])
+  }, [searchIndex])
 
   const handleSearchSubmit = () => {
     setAppliedSearchTerm(searchTerm)
@@ -200,9 +221,10 @@ export function TenantCatalogPage({ user }) {
       fetchCategoriesList()
       fetchAllCategories()
       setNewCatName('')
+      showToast('success', `Category "${newCatName}" created!`)
     } catch (err) {
       console.error(err)
-      alert('Failed to create category')
+      showToast('error', 'Failed to create category')
     }
   }
 
@@ -217,14 +239,24 @@ export function TenantCatalogPage({ user }) {
         stock_quantity: newProduct.stock_quantity ? parseInt(newProduct.stock_quantity) : 0,
         sku: newProduct.sku,
         barcode: newProduct.barcode,
-        image_url: newProduct.image_url
+        image_url: newProduct.image_url,
       })
       searchIndex.addProduct(prod)
-      setIndexVersion(v => v + 1)
-      setNewProduct({ name: '', price: '', category_id: '', stock_quantity: '', sku: '', barcode: '', image_url: '' })
+      setIndexVersion((v) => v + 1)
+      setNewProduct({
+        name: '',
+        price: '',
+        category_id: '',
+        stock_quantity: '',
+        sku: '',
+        barcode: '',
+        image_url: '',
+      })
+      setShowAddProduct(false)
+      showToast('success', `Product "${prod.name}" added to catalog!`)
     } catch (err) {
       console.error(err)
-      alert('Failed to create product')
+      showToast('error', 'Failed to create product')
     }
   }
 
@@ -234,9 +266,10 @@ export function TenantCatalogPage({ user }) {
       await deleteCategory(id)
       fetchCategoriesList()
       fetchAllCategories()
+      showToast('success', 'Category deleted')
     } catch (err) {
       console.error(err)
-      alert('Failed to delete category')
+      showToast('error', 'Failed to delete category')
     }
   }
 
@@ -248,17 +281,17 @@ export function TenantCatalogPage({ user }) {
       setEditingCategoryId(null)
       fetchCategoriesList()
       fetchAllCategories()
-      // Update local products categories in index
-      for (const [id, p] of searchIndex.productsMap.entries()) {
+      for (const [, p] of searchIndex.productsMap.entries()) {
         if (p.category_id === editingCategoryId) {
           p.category = { ...p.category, name: editCategoryName }
         }
       }
       searchIndex.rebuild()
-      setIndexVersion(v => v + 1)
+      setIndexVersion((v) => v + 1)
+      showToast('success', 'Category updated successfully')
     } catch (err) {
       console.error(err)
-      alert('Failed to update category')
+      showToast('error', 'Failed to update category')
     }
   }
 
@@ -267,10 +300,11 @@ export function TenantCatalogPage({ user }) {
     try {
       await deleteProduct(id)
       searchIndex.removeProduct(id)
-      setIndexVersion(v => v + 1)
+      setIndexVersion((v) => v + 1)
+      showToast('success', 'Product removed from catalog')
     } catch (err) {
       console.error(err)
-      alert('Failed to delete product')
+      showToast('error', 'Failed to delete product')
     }
   }
 
@@ -283,7 +317,7 @@ export function TenantCatalogPage({ user }) {
       stock_quantity: p.stock_quantity.toString(),
       sku: p.sku || '',
       barcode: p.barcode || '',
-      image_url: p.image_url || ''
+      image_url: p.image_url || '',
     })
   }
 
@@ -294,14 +328,15 @@ export function TenantCatalogPage({ user }) {
         ...editData,
         price: parseFloat(editData.price),
         category_id: editData.category_id ? parseInt(editData.category_id) : null,
-        stock_quantity: parseInt(editData.stock_quantity)
+        stock_quantity: parseInt(editData.stock_quantity),
       })
       searchIndex.addProduct(updated)
-      setIndexVersion(v => v + 1)
+      setIndexVersion((v) => v + 1)
       setEditingId(null)
+      showToast('success', `Product "${updated.name}" updated!`)
     } catch (err) {
       console.error(err)
-      alert('Failed to update product')
+      showToast('error', 'Failed to update product')
     }
   }
 
@@ -309,13 +344,13 @@ export function TenantCatalogPage({ user }) {
     if (selectedProductIds.length === products.length && products.length > 0) {
       setSelectedProductIds([])
     } else {
-      setSelectedProductIds(products.map(p => p.id))
+      setSelectedProductIds(products.map((p) => p.id))
     }
   }
 
   const handleToggleSelect = (id) => {
     if (selectedProductIds.includes(id)) {
-      setSelectedProductIds(selectedProductIds.filter(sid => sid !== id))
+      setSelectedProductIds(selectedProductIds.filter((sid) => sid !== id))
     } else {
       setSelectedProductIds([...selectedProductIds, id])
     }
@@ -325,13 +360,14 @@ export function TenantCatalogPage({ user }) {
     if (!selectedProductIds.length) return
     if (!confirm(`Are you sure you want to delete ${selectedProductIds.length} products?`)) return
     try {
-      await Promise.all(selectedProductIds.map(id => deleteProduct(id)))
-      selectedProductIds.forEach(id => searchIndex.removeProduct(id))
-      setIndexVersion(v => v + 1)
+      await Promise.all(selectedProductIds.map((id) => deleteProduct(id)))
+      selectedProductIds.forEach((id) => searchIndex.removeProduct(id))
+      setIndexVersion((v) => v + 1)
       setSelectedProductIds([])
+      showToast('success', 'Selected products deleted successfully')
     } catch (err) {
       console.error(err)
-      alert('Failed to delete some products')
+      showToast('error', 'Failed to delete some products')
     }
   }
 
@@ -341,54 +377,56 @@ export function TenantCatalogPage({ user }) {
       ? searchIndex.search(appliedSearchTerm)
       : Array.from(searchIndex.productsMap.values())
     if (filterCategory) {
-      matched = matched.filter(p => p.category_id === Number(filterCategory))
+      matched = matched.filter((p) => p.category_id === Number(filterCategory))
     }
 
-    const rows = matched.map(p => [
+    const rows = matched.map((p) => [
       p.name,
       p.sku || '',
       p.category?.name || '',
       p.price,
-      p.stock_quantity
+      p.stock_quantity,
     ])
-    
-    const csvContent = [headers, ...rows].map(e => e.join(",")).join("\n")
+
+    const csvContent = [headers, ...rows].map((e) => e.join(',')).join('\n')
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-    const link = document.createElement("a")
+    const link = document.createElement('a')
     const url = URL.createObjectURL(blob)
-    link.setAttribute("href", url)
-    link.setAttribute("download", `catalog_export_${new Date().toISOString().split('T')[0]}.csv`)
+    link.setAttribute('href', url)
+    link.setAttribute('download', `catalog_export_${new Date().toISOString().split('T')[0]}.csv`)
     link.style.visibility = 'hidden'
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
+    showToast('success', 'Catalog CSV exported!')
   }
 
   const handleImportCSV = async (e) => {
     const file = e.target.files[0]
     if (!file) return
-    
+
     const reader = new FileReader()
     reader.onload = async (event) => {
       const text = event.target.result
       const lines = text.split('\n')
-      const rows = lines.slice(1) // skip header
+      const rows = lines.slice(1)
       const importedProducts = []
-      
+
       for (const row of rows) {
         if (!row.trim()) continue
         const [name, sku, categoryName, price, stock] = row.split(',')
-        
-        // Find category ID by name
-        const cat = categories.find(c => c.name.toLowerCase() === (categoryName || '').trim().toLowerCase())
-        
+
+        const cat = categories.find(
+          (c) => c.name.toLowerCase() === (categoryName || '').trim().toLowerCase()
+        )
+
         try {
           const prod = await createProduct({
             name: (name || '').trim(),
             sku: (sku || '').trim(),
             price: parseFloat(price || 0),
             stock_quantity: parseInt(stock || 0),
-            category_id: cat ? cat.id : undefined
+            category_id: cat ? cat.id : undefined,
           })
           importedProducts.push(prod)
         } catch (err) {
@@ -396,355 +434,637 @@ export function TenantCatalogPage({ user }) {
         }
       }
       searchIndex.addProducts(importedProducts)
-      setIndexVersion(v => v + 1)
-      alert(`Imported ${importedProducts.length} products successfully!`)
-      e.target.value = '' // reset input
+      setIndexVersion((v) => v + 1)
+      showToast('success', `Imported ${importedProducts.length} products successfully!`)
+      e.target.value = ''
     }
     reader.readAsText(file)
   }
 
   const formatStockOutDateShort = (p) => {
     if (p.stock_quantity === 0) {
-      return <span style={{ color: '#ef4444', fontWeight: 'bold', fontSize: '0.8rem' }}>OUT</span>
+      return (
+        <span className="dash-risk-tag out" style={{ fontSize: '0.74rem', padding: '0.2rem 0.5rem' }}>
+          OUT
+        </span>
+      )
     }
     if (!p.stock_out_date || parseFloat(p.sales_velocity) === 0) {
-      return <span style={{ color: '#64748b', fontSize: '0.8rem' }}>Stable</span>
+      return (
+        <span className="dash-risk-tag zero-sales" style={{ fontSize: '0.74rem', padding: '0.2rem 0.5rem' }}>
+          Stable
+        </span>
+      )
     }
     const date = new Date(p.stock_out_date)
     const now = new Date()
-    const diffTime = date.getTime() - now.getTime()
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
+    const diffDays = Math.ceil((date.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
 
-    if (diffDays <= 0) return <span style={{ color: '#ef4444', fontWeight: 'bold', fontSize: '0.8rem' }}>Today</span>
-    if (diffDays === 1) return <span style={{ color: '#ef4444', fontWeight: 'bold', fontSize: '0.8rem' }}>Tomorrow</span>
-    if (diffDays <= 3) return <span style={{ color: '#f97316', fontWeight: 600, fontSize: '0.8rem', padding: '2px 6px', background: 'rgba(249, 115, 22, 0.08)', borderRadius: '4px' }}>&lt;3 Days</span>
-    if (diffDays <= 7) return <span style={{ color: '#eab308', fontWeight: 500, fontSize: '0.8rem', padding: '2px 6px', background: 'rgba(234, 179, 8, 0.08)', borderRadius: '4px' }}>&lt;7 Days</span>
-    return <span style={{ color: '#10b981', fontSize: '0.8rem' }}>{diffDays} Days</span>
+    if (diffDays <= 0) return <span className="dash-risk-tag out">Today</span>
+    if (diffDays === 1) return <span className="dash-risk-tag critical">Tomorrow</span>
+    if (diffDays <= 3) return <span className="dash-risk-tag critical">&lt;3 Days</span>
+    if (diffDays <= 7) return <span className="dash-risk-tag low">&lt;7 Days</span>
+    return <span className="dash-risk-tag stable">{diffDays} Days</span>
   }
 
+  const allProductsArray = Array.from(searchIndex.productsMap.values())
+  const outOfStockCount = allProductsArray.filter((p) => p.stock_quantity === 0).length
+  const lowStockCount = allProductsArray.filter((p) => p.stock_quantity > 0 && p.stock_quantity < 10).length
+
   return (
-    <div className="page-container">
-      <header className="page-header">
-        <div>
-          <h2>Catalog & Inventory</h2>
-          <p className="muted">Manage your categories and products.</p>
+    <div className="dash-shell">
+      {/* Toast Notification */}
+      {toast && (
+        <div className={`dash-toast ${toast.type}`}>
+          {toast.type === 'success' ? <CheckCircleIcon size={18} /> : <AlertCircleIcon size={18} />}
+          <span>{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            style={{ background: 'transparent', border: 'none', color: '#ffffff', cursor: 'pointer', padding: 0 }}
+          >
+            <XIcon size={14} />
+          </button>
         </div>
-      </header>
+      )}
 
-      <TenantNav />
+      {/* HEADER & TENANT NAV */}
+      <section className="dash-header-card">
+        <div className="dash-header-top">
+          <div className="dash-title-group">
+            <h2>
+              <PackageIcon size={26} style={{ color: '#2d807d' }} />
+              <span>Catalog &amp; Inventory Management</span>
+            </h2>
+            <p>
+              <span>Manage product items, barcodes, pricing, stock levels, and product categories.</span>
+              <span className="dash-telemetry-badge">
+                <span className="pulse-dot" />
+                <span>Live Catalog Sync</span>
+              </span>
+            </p>
+          </div>
 
-      <main className="dashboard-grid" style={{ gridTemplateColumns: '1fr 1.8fr' }}>
-        <div className="card">
-          <div className="card-head">
-            <h3>Categories</h3>
+          <div className="dash-actions-toolbar">
+            <ThemeToggle />
+            <button
+              type="button"
+              className="dash-btn-recalc"
+              onClick={() => setShowAddProduct(!showAddProduct)}
+            >
+              <PackageIcon size={16} />
+              <span>{showAddProduct ? 'Close Form' : '+ Add Product'}</span>
+            </button>
           </div>
-          <div className="card-body">
-            {loading ? (
-              <p className="muted">Loading categories...</p>
-            ) : categories.length === 0 ? (
-              <p className="muted">No categories found.</p>
-            ) : (
-              <ul style={{ listStyle: 'none', padding: 0 }}>
-                {categories.map((c) => (
-                  <li key={c.id} style={{ padding: '0.5rem 0', borderBottom: '1px solid var(--border)' }}>
-                    {editingCategoryId === c.id ? (
-                      <div style={{ display: 'flex', gap: '0.5rem', width: '100%' }}>
-                        <input 
-                          type="text" 
-                          value={editCategoryName} 
-                          onChange={(e) => setEditCategoryName(e.target.value)}
-                          style={{ flex: 1, padding: '4px 8px', fontSize: '0.85rem' }}
-                        />
-                        <button 
-                          onClick={handleUpdateCategory}
-                          className="btn-primary"
-                          style={{ width: 'auto', padding: '4px 8px', fontSize: '0.75rem' }}
-                        >
-                          Save
-                        </button>
-                        <button 
-                          onClick={() => setEditingCategoryId(null)}
-                          style={{ width: 'auto', padding: '4px 8px', background: '#ccc', color: '#333', border: 'none', borderRadius: '4px', fontSize: '0.75rem' }}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                        <strong>{c.name}</strong>
-                        <div style={{ display: 'flex', gap: '4px' }}>
-                          <button 
-                            onClick={() => { setEditingCategoryId(c.id); setEditCategoryName(c.name); }}
-                            style={{ width: 'auto', padding: '4px 8px', background: 'rgba(45, 128, 125, 0.1)', color: 'var(--primary)', border: 'none', borderRadius: '4px', fontSize: '0.75rem' }}
-                          >
-                            Edit
-                          </button>
-                          <button 
-                            onClick={() => handleDeleteCategory(c.id)}
-                            style={{ width: 'auto', padding: '4px 8px', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: 'none', borderRadius: '4px', fontSize: '0.75rem' }}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-            
-            {/* Category Pagination Controls */}
-            {categories.length > 0 && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1rem', padding: '0.5rem', background: '#f8fafc', borderRadius: '6px' }}>
-                <div style={{ fontSize: '0.85rem', color: '#64748b' }}>
-                  Showing {categories.length} of {catMeta.total || categories.length} categories
-                </div>
-                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                  <button 
-                    disabled={catPage === 1} 
-                    onClick={() => setCatPage(p => p - 1)}
-                    style={{ padding: '0.25rem 0.75rem', fontSize: '0.85rem', border: 'none', borderRadius: '4px', background: catPage === 1 ? '#f1f5f9' : 'rgba(45, 128, 125, 0.1)', color: catPage === 1 ? '#94a3b8' : 'var(--primary)', cursor: catPage === 1 ? 'not-allowed' : 'pointer', fontWeight: 600 }}
-                  >
-                    Prev
-                  </button>
-                  <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 500 }}>Page {catPage} of {catMeta.totalPages || 1}</span>
-                  <button 
-                    disabled={catPage >= (catMeta.totalPages || 1)} 
-                    onClick={() => setCatPage(p => p + 1)}
-                    style={{ padding: '0.25rem 0.75rem', fontSize: '0.85rem', border: 'none', borderRadius: '4px', background: catPage >= (catMeta.totalPages || 1) ? '#f1f5f9' : 'rgba(45, 128, 125, 0.1)', color: catPage >= (catMeta.totalPages || 1) ? '#94a3b8' : 'var(--primary)', cursor: catPage >= (catMeta.totalPages || 1) ? 'not-allowed' : 'pointer', fontWeight: 600 }}
-                  >
-                    Next
-                  </button>
-                  <select 
-                    value={catLimit} 
-                    onChange={e => { setCatLimit(Number(e.target.value)); setCatPage(1); }} 
-                    style={{ padding: '0.25rem', fontSize: '0.85rem', border: '1px solid #cbd5e1', borderRadius: '4px' }}
-                  >
-                    <option value={5}>5 / page</option>
-                    <option value={10}>10 / page</option>
-                    <option value={20}>20 / page</option>
-                  </select>
-                </div>
-              </div>
-            )}
-            
+        </div>
+
+        <TenantNav />
+      </section>
+
+      {/* KPI STATS ROW */}
+      <section className="dash-kpi-grid">
+        <div className="dash-kpi-card healthy-stable">
+          <div className="dash-kpi-icon-wrap">
+            <PackageIcon size={24} />
           </div>
-          <div className="card-footer">
-            <form onSubmit={handleCreateCategory} style={{ display: 'flex', gap: '0.5rem', width: '100%' }}>
+          <div className="dash-kpi-body">
+            <div className="dash-kpi-value">{allProductsArray.length}</div>
+            <div className="dash-kpi-title">Catalog Products</div>
+            <div className="dash-kpi-subtext">Total active SKUs</div>
+          </div>
+        </div>
+
+        <div className="dash-kpi-card out-of-stock">
+          <div className="dash-kpi-icon-wrap">
+            <AlertCircleIcon size={24} />
+          </div>
+          <div className="dash-kpi-body">
+            <div className="dash-kpi-value">{outOfStockCount}</div>
+            <div className="dash-kpi-title">Out of Stock</div>
+            <div className="dash-kpi-subtext">Zero inventory units</div>
+          </div>
+        </div>
+
+        <div className="dash-kpi-card low-risk">
+          <div className="dash-kpi-icon-wrap">
+            <ZapIcon size={24} />
+          </div>
+          <div className="dash-kpi-body">
+            <div className="dash-kpi-value">{lowStockCount}</div>
+            <div className="dash-kpi-title">Low Stock (&lt;10 Units)</div>
+            <div className="dash-kpi-subtext">Requires replenishment</div>
+          </div>
+        </div>
+
+        <div className="dash-kpi-card">
+          <div className="dash-kpi-icon-wrap" style={{ background: 'rgba(45, 128, 125, 0.1)', color: '#2d807d' }}>
+            <SlidersIcon size={24} />
+          </div>
+          <div className="dash-kpi-body">
+            <div className="dash-kpi-value" style={{ color: '#2d807d' }}>
+              {allCategories.length}
+            </div>
+            <div className="dash-kpi-title">Categories</div>
+            <div className="dash-kpi-subtext">Organized taxonomies</div>
+          </div>
+        </div>
+      </section>
+
+      {/* EXPANDABLE ADD PRODUCT DRAWER */}
+      {showAddProduct && (
+        <article className="dash-header-card" style={{ padding: '1.75rem', animation: 'dash-fade-in 0.25s ease-out' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+            <h3 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <PackageIcon size={20} style={{ color: '#2d807d' }} />
+              <span>Create New Catalog Product</span>
+            </h3>
+            <button
+              type="button"
+              className="dash-modal-close-btn"
+              onClick={() => setShowAddProduct(false)}
+            >
+              <XIcon size={16} />
+            </button>
+          </div>
+
+          <form onSubmit={handleCreateProduct} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+            <div className="auth-input-group">
+              <label>Product Name *</label>
               <input
                 type="text"
-                placeholder="New category name"
-                value={newCatName}
-                onChange={(e) => setNewCatName(e.target.value)}
-                style={{ flex: 3, padding: '0.75rem 1rem' }}
+                className="auth-input"
+                style={{ background: 'var(--card-bg)', color: 'var(--text-main)', borderColor: 'var(--border)' }}
+                placeholder="e.g. Espresso Beans 500g"
+                value={newProduct.name}
+                onChange={(e) => setNewProduct({ ...newProduct, name: e.target.value })}
+                required
               />
-              <button 
-                type="submit" 
-                className="btn-primary" 
-                style={{ width: 'auto', flex: 1, padding: '0.75rem 1.5rem', whiteSpace: 'nowrap' }}
-              >
-                Add
-              </button>
-            </form>
-          </div>
-        </div>
+            </div>
 
-        <div className="card">
-          <div className="card-head">
-            <h3>Products</h3>
-          </div>
-          <div className="card-body">
-            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-              <div style={{ display: 'flex', gap: '0.5rem', flex: 2 }}>
-                <input 
-                  type="text" 
-                  placeholder="Search products..." 
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') handleSearchSubmit() }}
-                  style={{ flex: 1, padding: '0.5rem', fontSize: '0.9rem' }}
-                />
-                <button 
-                  onClick={handleSearchSubmit} 
-                  className="btn-primary" 
-                  style={{ width: 'auto', padding: '0.5rem 1rem' }}
-                >
-                  Search
-                </button>
-              </div>
-              <select 
-                value={filterCategory}
-                onChange={handleCategoryFilterChange}
-                style={{ flex: 1, padding: '0.5rem', fontSize: '0.9rem' }}
+            <div className="auth-input-group">
+              <label>SKU Code</label>
+              <input
+                type="text"
+                className="auth-input"
+                style={{ background: 'var(--card-bg)', color: 'var(--text-main)', borderColor: 'var(--border)' }}
+                placeholder="e.g. BEAN-ESP-01"
+                value={newProduct.sku}
+                onChange={(e) => setNewProduct({ ...newProduct, sku: e.target.value })}
+              />
+            </div>
+
+            <div className="auth-input-group">
+              <label>Retail Price ($) *</label>
+              <input
+                type="number"
+                step="0.01"
+                className="auth-input"
+                style={{ background: 'var(--card-bg)', color: 'var(--text-main)', borderColor: 'var(--border)' }}
+                placeholder="0.00"
+                value={newProduct.price}
+                onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })}
+                required
+              />
+            </div>
+
+            <div className="auth-input-group">
+              <label>Initial Stock Units</label>
+              <input
+                type="number"
+                min="0"
+                className="auth-input"
+                style={{ background: 'var(--card-bg)', color: 'var(--text-main)', borderColor: 'var(--border)' }}
+                placeholder="0"
+                value={newProduct.stock_quantity}
+                onChange={(e) => setNewProduct({ ...newProduct, stock_quantity: e.target.value })}
+              />
+            </div>
+
+            <div className="auth-input-group">
+              <label>Category</label>
+              <select
+                className="dash-simulator-select"
+                style={{ width: '100%' }}
+                value={newProduct.category_id}
+                onChange={(e) => setNewProduct({ ...newProduct, category_id: e.target.value })}
               >
-                <option value="">All Categories</option>
-                {allCategories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                <option value="">No Category</option>
+                {allCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
               </select>
             </div>
 
-            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-              <button 
+            <div className="auth-input-group">
+              <label>Image URL (Optional)</label>
+              <input
+                type="text"
+                className="auth-input"
+                style={{ background: 'var(--card-bg)', color: 'var(--text-main)', borderColor: 'var(--border)' }}
+                placeholder="https://..."
+                value={newProduct.image_url}
+                onChange={(e) => setNewProduct({ ...newProduct, image_url: e.target.value })}
+              />
+            </div>
+
+            <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+              <button
+                type="button"
+                className="dash-page-btn"
+                onClick={() => setShowAddProduct(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="dash-btn-recalc"
+              >
+                <CheckIcon size={16} />
+                <span>Save Product to Catalog</span>
+              </button>
+            </div>
+          </form>
+        </article>
+      )}
+
+      {/* 2-COLUMN MAIN CONTENT: CATEGORIES SIDEBAR + PRODUCTS TABLE */}
+      <div className="catalog-layout-grid">
+        {/* CATEGORIES SIDEBAR */}
+        <aside className="dash-header-card" style={{ padding: '1.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+            <h3 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <SlidersIcon size={18} style={{ color: '#2d807d' }} />
+              <span>Categories</span>
+            </h3>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              {catMeta.total || categories.length} total
+            </span>
+          </div>
+
+          {/* Add Category Form */}
+          <form onSubmit={handleCreateCategory} style={{ display: 'flex', gap: '0.45rem', margin: '0.85rem 0' }}>
+            <input
+              type="text"
+              className="store-search-input"
+              style={{ padding: '0.55rem 0.75rem', background: 'var(--card-bg)', border: '1px solid var(--border)', borderRadius: '8px' }}
+              placeholder="New category name"
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="dash-btn-recalc"
+              style={{ padding: '0.55rem 0.95rem' }}
+              disabled={!newCatName.trim()}
+            >
+              Add
+            </button>
+          </form>
+
+          {/* Category List */}
+          <div className="category-list-wrap">
+            {categories.length === 0 ? (
+              <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', textAlign: 'center', padding: '1rem 0' }}>
+                No categories registered yet.
+              </p>
+            ) : (
+              categories.map((c) => (
+                <div className="category-item-row" key={c.id}>
+                  {editingCategoryId === c.id ? (
+                    <div style={{ display: 'flex', gap: '0.4rem', width: '100%' }}>
+                      <input
+                        type="text"
+                        className="store-search-input"
+                        style={{ padding: '0.35rem 0.55rem', border: '1px solid var(--border)', borderRadius: '6px' }}
+                        value={editCategoryName}
+                        onChange={(e) => setEditCategoryName(e.target.value)}
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        className="category-action-btn edit"
+                        onClick={handleUpdateCategory}
+                      >
+                        <CheckIcon size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="category-action-btn delete"
+                        onClick={() => setEditingCategoryId(null)}
+                      >
+                        <XIcon size={14} />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>{c.name}</strong>
+                      <div style={{ display: 'flex', gap: '0.25rem' }}>
+                        <button
+                          type="button"
+                          className="category-action-btn edit"
+                          onClick={() => {
+                            setEditingCategoryId(c.id)
+                            setEditCategoryName(c.name)
+                          }}
+                          title="Rename category"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="category-action-btn delete"
+                          onClick={() => handleDeleteCategory(c.id)}
+                          title="Delete category"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Category Pagination */}
+          {categories.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '0.75rem', borderTop: '1px solid var(--border)' }}>
+              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Page {catPage} of {catMeta.totalPages || 1}
+              </span>
+              <div style={{ display: 'flex', gap: '0.35rem' }}>
+                <button
+                  type="button"
+                  className="dash-page-btn"
+                  style={{ padding: '0.25rem 0.55rem', fontSize: '0.78rem' }}
+                  disabled={catPage <= 1}
+                  onClick={() => setCatPage((p) => Math.max(1, p - 1))}
+                >
+                  Prev
+                </button>
+                <button
+                  type="button"
+                  className="dash-page-btn"
+                  style={{ padding: '0.25rem 0.55rem', fontSize: '0.78rem' }}
+                  disabled={catPage >= (catMeta.totalPages || 1)}
+                  onClick={() => setCatPage((p) => p + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+        </aside>
+
+        {/* PRODUCTS DIRECTORY & TABLE */}
+        <section className="dash-table-card">
+          <div className="catalog-toolbar-row">
+            {/* Search Box */}
+            <div className="catalog-search-wrap">
+              <div className="store-search-bar" style={{ flex: 1, maxWidth: '100%' }}>
+                <input
+                  type="text"
+                  className="store-search-input"
+                  placeholder="Instant search products by name, SKU..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleSearchSubmit()
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                className="dash-btn-recalc"
+                onClick={handleSearchSubmit}
+                style={{ padding: '0.5rem 0.95rem' }}
+              >
+                Search
+              </button>
+            </div>
+
+            {/* Category Filter */}
+            <select
+              className="dash-simulator-select"
+              value={filterCategory}
+              onChange={handleCategoryFilterChange}
+              style={{ minWidth: 160 }}
+            >
+              <option value="">All Categories</option>
+              {allCategories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+
+            {/* Export / Import CSV */}
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button
+                type="button"
+                className="dash-page-btn"
                 onClick={handleExportCSV}
-                style={{ flex: 1, padding: '0.5rem', background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.85rem', fontWeight: 600 }}
+                title="Export catalog as CSV"
               >
                 Export CSV
               </button>
-              <label style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0.5rem', background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer', margin: 0 }}>
+              <label className="dash-page-btn" style={{ display: 'inline-flex', cursor: 'pointer', margin: 0 }}>
                 Import CSV
                 <input type="file" accept=".csv" onChange={handleImportCSV} style={{ display: 'none' }} />
               </label>
             </div>
+          </div>
 
-            {selectedProductIds.length > 0 && (
-              <div style={{ background: 'rgba(45, 128, 125, 0.1)', padding: '0.75rem', borderRadius: '8px', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 600, color: 'var(--primary)', fontSize: '0.9rem' }}>
-                  {selectedProductIds.length} items selected
-                </span>
-                <button 
-                  onClick={handleBulkDelete}
-                  style={{ width: 'auto', padding: '6px 12px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '6px', fontSize: '0.85rem' }}
-                >
-                  Delete Selected
-                </button>
+          {/* Bulk Selection Bar */}
+          {selectedProductIds.length > 0 && (
+            <div className="catalog-bulk-bar">
+              <span style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--primary)' }}>
+                {selectedProductIds.length} items selected
+              </span>
+              <button
+                type="button"
+                onClick={handleBulkDelete}
+                className="dash-page-btn"
+                style={{ background: '#ef4444', color: '#ffffff', borderColor: '#dc2626' }}
+              >
+                Delete Selected ({selectedProductIds.length})
+              </button>
+            </div>
+          )}
+
+          {/* Products Table */}
+          {products.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '3.5rem 1rem', color: 'var(--text-muted)' }}>
+              <PackageIcon size={40} style={{ opacity: 0.5, marginBottom: '0.75rem' }} />
+              <div style={{ fontWeight: 600, fontSize: '1rem', color: 'var(--text-main)' }}>
+                {loading ? 'Loading catalog products...' : 'No products found'}
               </div>
-            )}
+              <p style={{ fontSize: '0.85rem', margin: '0.35rem 0 0' }}>
+                Try adjusting your search query, selecting another category, or adding a new product.
+              </p>
+            </div>
+          ) : (
+            <div className="tenant-table-wrap" style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 0.2s' }}>
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '40px' }}>
+                      <input
+                        type="checkbox"
+                        checked={products.length > 0 && selectedProductIds.length === products.length}
+                        onChange={handleToggleSelectAll}
+                      />
+                    </th>
+                    <th style={{ width: '56px' }}>Image</th>
+                    <th>Product Details</th>
+                    <th>Category</th>
+                    <th>Price</th>
+                    <th style={{ textAlign: 'center' }}>Stock</th>
+                    <th style={{ textAlign: 'center' }}>Velocity</th>
+                    <th style={{ textAlign: 'center' }}>Forecast</th>
+                    <th style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {products.map((p) => {
+                    const isEditing = editingId === p.id
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={selectedProductIds.includes(p.id)}
+                            onChange={() => handleToggleSelect(p.id)}
+                          />
+                        </td>
 
-            {loading && products.length === 0 ? (
-              <p className="muted" style={{ minHeight: '300px' }}>Loading products...</p>
-            ) : products.length === 0 && !loading ? (
-              <p className="muted" style={{ minHeight: '300px' }}>No products found.</p>
-            ) : (
-              <div className="tenant-table-wrap" style={{ opacity: loading ? 0.5 : 1, pointerEvents: loading ? 'none' : 'auto', transition: 'opacity 0.2s', minHeight: '300px' }}>
-                <table style={{ minWidth: '100%' }}>
-                  <thead>
-                    <tr>
-                      <th style={{ width: '40px' }}>
-                        <input 
-                          type="checkbox" 
-                          checked={products.length > 0 && selectedProductIds.length === products.length}
-                          onChange={handleToggleSelectAll}
-                        />
-                      </th>
-                      <th></th>
-                      <th>Name</th>
-                      <th>SKU</th>
-                      <th>Category</th>
-                      <th>Price</th>
-                      <th style={{ textAlign: 'center' }}>Stock</th>
-                      <th style={{ textAlign: 'center' }}>Velocity (Qty/Day)</th>
-                      <th style={{ textAlign: 'center' }}>Stock-out Forecast</th>
-                      <th style={{ textAlign: 'right' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {products.map((p) => (
-                      <tr key={p.id} className={selectedProductIds.includes(p.id) ? 'selected-row' : ''}>
-                        {editingId === p.id ? (
+                        <td>
+                          <div className="product-thumb-box">
+                            {p.image_url ? (
+                              <img src={p.image_url} alt="" className="product-thumb-img" />
+                            ) : (
+                              <PackageIcon size={18} />
+                            )}
+                          </div>
+                        </td>
+
+                        {isEditing ? (
                           <>
-                            <td></td>
-                            <td></td>
-                            <td>
-                              <input 
-                                type="text" 
-                                value={editData.name} 
-                                onChange={(e) => setEditData({...editData, name: e.target.value})}
-                                style={{ padding: '4px', fontSize: '0.8rem', width: '100px' }}
+                            <td colSpan={2}>
+                              <input
+                                type="text"
+                                className="store-search-input"
+                                style={{ padding: '0.35rem', border: '1px solid var(--border)', borderRadius: '6px', marginBottom: '0.25rem' }}
+                                value={editData.name}
+                                onChange={(e) => setEditData({ ...editData, name: e.target.value })}
+                                placeholder="Name"
                               />
-                            </td>
-                            <td>
-                              <input 
-                                type="text" 
+                              <input
+                                type="text"
+                                className="store-search-input"
+                                style={{ padding: '0.35rem', border: '1px solid var(--border)', borderRadius: '6px' }}
+                                value={editData.sku}
+                                onChange={(e) => setEditData({ ...editData, sku: e.target.value })}
                                 placeholder="SKU"
-                                value={editData.sku} 
-                                onChange={(e) => setEditData({...editData, sku: e.target.value})}
-                                style={{ padding: '4px', fontSize: '0.8rem', width: '70px' }}
                               />
                             </td>
                             <td>
-                              <select 
-                                value={editData.category_id} 
-                                onChange={(e) => setEditData({...editData, category_id: e.target.value})}
-                                style={{ padding: '4px', fontSize: '0.8rem' }}
-                              >
-                                <option value="">None</option>
-                                {allCategories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                              </select>
-                            </td>
-                            <td>
-                              <input 
-                                type="number" 
+                              <input
+                                type="number"
                                 step="0.01"
-                                value={editData.price} 
-                                onChange={(e) => setEditData({...editData, price: e.target.value})}
-                                style={{ padding: '4px', fontSize: '0.8rem', width: '70px' }}
+                                className="store-search-input"
+                                style={{ padding: '0.35rem', border: '1px solid var(--border)', borderRadius: '6px', width: '80px' }}
+                                value={editData.price}
+                                onChange={(e) => setEditData({ ...editData, price: e.target.value })}
                               />
                             </td>
-                            <td>
-                              <input 
-                                type="number" 
-                                value={editData.stock_quantity} 
-                                onChange={(e) => setEditData({...editData, stock_quantity: e.target.value})}
-                                style={{ padding: '4px', fontSize: '0.8rem', width: '60px' }}
+                            <td style={{ textAlign: 'center' }}>
+                              <input
+                                type="number"
+                                className="store-search-input"
+                                style={{ padding: '0.35rem', border: '1px solid var(--border)', borderRadius: '6px', width: '60px', textAlign: 'center' }}
+                                value={editData.stock_quantity}
+                                onChange={(e) => setEditData({ ...editData, stock_quantity: e.target.value })}
                               />
                             </td>
-                            <td style={{ textAlign: 'center' }}>-</td>
-                            <td style={{ textAlign: 'center' }}>-</td>
+                            <td colSpan={2} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>-</td>
                             <td style={{ textAlign: 'right' }}>
-                              <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end' }}>
-                                <button onClick={handleUpdateProduct} className="btn-primary" style={{ width: 'auto', padding: '4px 8px', fontSize: '0.75rem' }}>Save</button>
-                                <button onClick={() => setEditingId(null)} style={{ width: 'auto', padding: '4px 8px', background: '#ccc', color: '#333', border: 'none', borderRadius: '4px', fontSize: '0.75rem' }}>Cancel</button>
+                              <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
+                                <button
+                                  type="button"
+                                  className="dash-btn-recalc"
+                                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}
+                                  onClick={handleUpdateProduct}
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  className="dash-page-btn"
+                                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}
+                                  onClick={() => setEditingId(null)}
+                                >
+                                  Cancel
+                                </button>
                               </div>
                             </td>
                           </>
                         ) : (
                           <>
                             <td>
-                              <input 
-                                type="checkbox" 
-                                checked={selectedProductIds.includes(p.id)}
-                                onChange={() => handleToggleSelect(p.id)}
-                              />
-                            </td>
-                            <td>
-                              <div style={{ width: '40px', height: '40px', background: '#f1f5f9', borderRadius: '4px', overflow: 'hidden', border: '1px solid #e2e8f0' }}>
-                                {p.image_url ? (
-                                  <img src={p.image_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                ) : (
-                                  <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: '10px' }}>No Img</div>
-                                )}
+                              <strong style={{ color: 'var(--text-main)', fontSize: '0.95rem' }}>{p.name}</strong>
+                              <div>
+                                <span className="dash-sku-pill">SKU: {p.sku || 'N/A'}</span>
                               </div>
                             </td>
-                            <td><strong>{p.name}</strong></td>
-                            <td style={{ fontSize: '0.75rem', fontFamily: 'JetBrains Mono' }} className="muted">{p.sku || '-'}</td>
-                            <td>{p.category?.name || <span className="muted">None</span>}</td>
-                            <td style={{ fontFamily: 'JetBrains Mono' }}>${p.price}</td>
-                            <td style={{ 
-                              fontFamily: 'JetBrains Mono', 
-                              textAlign: 'center',
-                              color: p.stock_quantity === 0 ? '#ef4444' : p.stock_quantity < 5 ? '#f97316' : 'inherit',
-                              fontWeight: p.stock_quantity < 5 ? 'bold' : 'normal'
-                            }}>
-                              {p.stock_quantity}
-                              {p.stock_quantity < 5 && p.stock_quantity > 0 && <span style={{ fontSize: '0.65rem', marginLeft: '4px', textTransform: 'uppercase', padding: '2px 4px', background: 'rgba(249, 115, 22, 0.1)', borderRadius: '4px' }}>Low</span>}
-                              {p.stock_quantity === 0 && <span style={{ fontSize: '0.65rem', marginLeft: '4px', textTransform: 'uppercase', padding: '2px 4px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: '4px' }}>Out</span>}
+                            <td>
+                              <span style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                                {p.category?.name || <span className="muted">None</span>}
+                              </span>
                             </td>
-                            <td style={{ fontFamily: 'JetBrains Mono', textAlign: 'center' }}>
-                              {p.sales_velocity}
+                            <td>
+                              <span style={{ fontFamily: 'JetBrains Mono', fontWeight: 600, color: 'var(--text-main)' }}>
+                                ${Number(p.price).toFixed(2)}
+                              </span>
                             </td>
-                            <td style={{ textAlign: 'center', fontWeight: 500 }}>
+                            <td style={{ textAlign: 'center' }}>
+                              <span
+                                className={`dash-stock-pill ${
+                                  p.stock_quantity === 0
+                                    ? 'out'
+                                    : p.stock_quantity < 10
+                                    ? 'low'
+                                    : 'normal'
+                                }`}
+                              >
+                                {p.stock_quantity}
+                              </span>
+                            </td>
+                            <td style={{ textAlign: 'center', fontFamily: 'JetBrains Mono', color: 'var(--text-muted)' }}>
+                              {p.sales_velocity || 0}
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
                               {formatStockOutDateShort(p)}
                             </td>
                             <td style={{ textAlign: 'right' }}>
-                              <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end' }}>
-                                <button 
+                              <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
+                                <button
+                                  type="button"
+                                  className="dash-page-btn"
+                                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.78rem' }}
                                   onClick={() => startEditing(p)}
-                                  style={{ width: 'auto', padding: '4px 8px', background: 'rgba(45, 128, 125, 0.1)', color: 'var(--primary)', border: 'none', borderRadius: '4px', fontSize: '0.75rem' }}
+                                  title="Edit product"
                                 >
                                   Edit
                                 </button>
-                                <button 
+                                <button
+                                  type="button"
+                                  className="dash-page-btn"
+                                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.78rem', color: '#ef4444' }}
                                   onClick={() => handleDeleteProduct(p.id)}
-                                  style={{ width: 'auto', padding: '4px 8px', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: 'none', borderRadius: '4px', fontSize: '0.75rem' }}
+                                  title="Delete product"
                                 >
                                   Delete
                                 </button>
@@ -753,105 +1073,57 @@ export function TenantCatalogPage({ user }) {
                           </>
                         )}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1rem', padding: '0.5rem', background: '#f8fafc', borderRadius: '6px' }}>
-                  <div style={{ fontSize: '0.85rem', color: '#64748b' }}>
-                    Showing {products.length} of {meta.total || products.length} products
-                  </div>
-                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                    <button 
-                      disabled={page === 1} 
-                      onClick={() => setPage(p => p - 1)}
-                      style={{ padding: '0.25rem 0.75rem', fontSize: '0.85rem', border: 'none', borderRadius: '4px', background: page === 1 ? '#f1f5f9' : 'rgba(45, 128, 125, 0.1)', color: page === 1 ? '#94a3b8' : 'var(--primary)', cursor: page === 1 ? 'not-allowed' : 'pointer', fontWeight: 600 }}
-                    >
-                      Prev
-                    </button>
-                    <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 500 }}>Page {page} of {meta.totalPages || 1}</span>
-                    <button 
-                      disabled={page >= (meta.totalPages || 1)} 
-                      onClick={() => setPage(p => p + 1)}
-                      style={{ padding: '0.25rem 0.75rem', fontSize: '0.85rem', border: 'none', borderRadius: '4px', background: page >= (meta.totalPages || 1) ? '#f1f5f9' : 'rgba(45, 128, 125, 0.1)', color: page >= (meta.totalPages || 1) ? '#94a3b8' : 'var(--primary)', cursor: page >= (meta.totalPages || 1) ? 'not-allowed' : 'pointer', fontWeight: 600 }}
-                    >
-                      Next
-                    </button>
-                    <select 
-                      value={limit} 
-                      onChange={e => { setLimit(Number(e.target.value)); setPage(1); }} 
-                      style={{ padding: '0.25rem', fontSize: '0.85rem', border: '1px solid #cbd5e1', borderRadius: '4px' }}
-                    >
-                      <option value={10}>10 / page</option>
-                      <option value={20}>20 / page</option>
-                      <option value={50}>50 / page</option>
-                    </select>
-                  </div>
+                    )
+                  })}
+                </tbody>
+              </table>
+
+              {/* Products Pagination Bar */}
+              <div className="dash-pagination-bar">
+                <div className="dash-pagination-info">
+                  Showing {products.length} of {meta.total || products.length} catalog items
+                </div>
+
+                <div className="dash-pagination-controls">
+                  <button
+                    type="button"
+                    className="dash-page-btn"
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    Previous
+                  </button>
+                  <span style={{ fontSize: '0.84rem', color: 'var(--text-main)', fontWeight: 600, padding: '0 0.4rem' }}>
+                    Page {page} of {meta.totalPages || 1}
+                  </span>
+                  <button
+                    type="button"
+                    className="dash-page-btn"
+                    disabled={page >= (meta.totalPages || 1)}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    Next
+                  </button>
+
+                  <select
+                    className="dash-limit-select"
+                    value={limit}
+                    onChange={(e) => {
+                      setLimit(Number(e.target.value))
+                      setPage(1)
+                    }}
+                    title="Rows per page"
+                  >
+                    <option value={10}>10 / page</option>
+                    <option value={20}>20 / page</option>
+                    <option value={50}>50 / page</option>
+                  </select>
                 </div>
               </div>
-            )}
-          </div>
-          <div className="card-footer">
-            <form onSubmit={handleCreateProduct} className="tenant-form" style={{ gap: '0.5rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-                <input
-                  type="text"
-                  placeholder="Product name"
-                  value={newProduct.name}
-                  onChange={(e) => setNewProduct({ ...newProduct, name: e.target.value })}
-                  required
-                />
-                <input
-                  type="text"
-                  placeholder="SKU"
-                  value={newProduct.sku}
-                  onChange={(e) => setNewProduct({ ...newProduct, sku: e.target.value })}
-                />
-                <input
-                  type="text"
-                  placeholder="Image URL"
-                  value={newProduct.image_url}
-                  onChange={(e) => setNewProduct({ ...newProduct, image_url: e.target.value })}
-                />
-                <select
-                  value={newProduct.category_id}
-                  onChange={(e) => setNewProduct({ ...newProduct, category_id: e.target.value })}
-                  style={{ width: '100%' }}
-                >
-                  <option value="">No Category</option>
-                  {allCategories.map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="Price"
-                  value={newProduct.price}
-                  onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })}
-                  style={{ flex: 2 }}
-                  required
-                />
-                <input
-                  type="number"
-                  placeholder="Stock"
-                  value={newProduct.stock_quantity}
-                  onChange={(e) => setNewProduct({ ...newProduct, stock_quantity: e.target.value })}
-                  style={{ flex: 1 }}
-                />
-                <button 
-                  type="submit" 
-                  className="btn-primary"
-                  style={{ width: 'auto', padding: '0.75rem 1.5rem', whiteSpace: 'nowrap' }}
-                >
-                  Add Product
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      </main>
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   )
 }

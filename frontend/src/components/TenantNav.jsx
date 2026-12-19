@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { getTenantProfile } from '../api/staffApi'
-import { useAuth } from '../hooks/useAuth'
 
 function navClassName({ isActive }) {
   return isActive ? 'route-tab active' : 'route-tab'
 }
 
 export function TenantNav() {
-  const { user } = useAuth()
   const [profile, setProfile] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
 

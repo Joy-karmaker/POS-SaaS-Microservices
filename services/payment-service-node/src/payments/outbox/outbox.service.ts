@@ -20,7 +20,15 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     private tenantConnectionService: TenantConnectionService,
   ) {}
 
-  onModuleInit() {
+  async onModuleInit() {
+    try {
+      const tenantIds = await this.tenantConnectionService.getTenantIds();
+      tenantIds.forEach((tenantId) => this.registerTenant(tenantId));
+      await this.flushAllOutboxes();
+    } catch (err: any) {
+      this.logger.warn(`Unable to initialize tenant outboxes: ${err.message}`);
+    }
+
     // Run outbox publisher check every 5 seconds
     this.timer = setInterval(() => {
       this.flushAllOutboxes().catch((err) => {

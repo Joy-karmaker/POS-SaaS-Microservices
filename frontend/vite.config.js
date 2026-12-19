@@ -20,6 +20,9 @@ export default defineConfig({
       '/catalog': {
         target: gatewayTarget,
         changeOrigin: true,
+        // The dashboard forces Socket.IO to use the WebSocket transport.
+        // Forward its Upgrade request to the gateway as well as normal API calls.
+        ws: true,
       },
       '/cart': {
         target: gatewayTarget,
