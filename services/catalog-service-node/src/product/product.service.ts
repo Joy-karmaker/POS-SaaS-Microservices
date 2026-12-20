@@ -28,7 +28,7 @@ export class ProductService {
     const client = await this.tenantConnectionService.getClient(tenantId);
     const page = options?.page || 1;
     const limit = options?.limit || 10;
-    const skip = (page - 1) * limit;
+    const skip = page * limit;
 
     const where: any = {};
 
