@@ -74,7 +74,7 @@ export class PricingService {
     subtotal = parseFloat(subtotal.toFixed(2));
     discount = parseFloat(discount.toFixed(2));
 
-    // 4. Calculate Tax (Flat 15% VAT on post-discount amount)
+    // 4. Calculate Tax (Flat 15% VAT)
     const taxableAmount = Math.max(0, subtotal - discount);
     const tax = parseFloat((taxableAmount * 0.15).toFixed(2));
 
